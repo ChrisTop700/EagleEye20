@@ -98,6 +98,69 @@ local function Make(kind, name, parent, ...)
     return CreateFrame(kind, name, parent)
 end
 
+-- Hover descriptions: what each option does and how changing it affects you.
+-- Keyed by widget id; applied automatically by the Make* helpers below.
+local TIPS = {
+    Enabled = "Master switch for the timer.\n\nOn: the work countdown runs and eye breaks are prompted.\nOff: the timer pauses and no warnings or breaks happen.",
+    AFK = "Resets the work countdown if you are flagged AFK for 60 seconds or more.\n\nOn: stepping away from the keyboard counts as a rest, so you are not nagged right after you return.\nOff: the timer keeps counting down while AFK.",
+    Taxi = "While on a flight path with under 5 minutes left, shows a Take Break Now button.\n\nOn: you can use a flight as your break.\nOff: flights never prompt you.",
+    Inn = "When a break is due and you are in an inn or rested city, the break starts automatically.\n\nOn: no need to confirm it is safe; the screen dims right away.\nOff: you always confirm the break yourself.",
+    HoldDeath = "Holds break prompts while you are dead or running back as a ghost.\n\nOn: shows DEAD / GHOST - WAITING and the break waits until you are alive.\nOff: a break can start while you are dead.",
+    HoldVehicle = "Holds break prompts while you are in a vehicle.\n\nOn: shows IN VEHICLE - WAITING and the break waits until you exit.\nOff: a break can start while in a vehicle.",
+    Absence = "How long you must be away from the game (logged out, restarting, or disconnected) before the work timer resets to full.\n\nShorter than this: the timer resumes where it left off, minus the time you were away. A due break stays due.\nThis long or longer: counts as a real break and the timer starts fresh.\n\nLower = resets more readily. Higher = a long absence still counts against you.",
+    Abort = "What happens when you cancel a break early.\n\nPause at ready gate: the break stays due and the timer waits until you confirm.\nReset work timer: skips the break and starts a full work countdown.",
+    Preset = "Picks the work / rest cycle: minutes of work, seconds of rest, and distance to look.\n\nChanging it restarts the work timer. Choose CUSTOM to use the custom sliders below.",
+    CustomWork = "Work time between breaks, in minutes. Only used when the preset is CUSTOM.\n\nHigher = fewer breaks, more eye strain. Lower = more frequent breaks.",
+    CustomRest = "Length of each eye break, in seconds. Only used when the preset is CUSTOM.\n\nHigher = longer screen blackout each break.",
+    CustomDistance = "Distance in feet you are told to look at during a break. Only used when the preset is CUSTOM.\n\nOnly changes the on-screen and chat instruction text; it does not affect timing.",
+    Warning = "How many seconds before a break the warning appears and its sound plays.\n\nHigher = more time to finish what you are doing. Lower = less notice before the screen dims.",
+    Snooze = "How long a snooze delays a due break, in seconds.\n\nHigher = each snooze buys more time before you are asked again.",
+    ShowWidget = "Shows the small floating countdown on your screen.\n\nOff: hides it; you can still use the minimap button and slash commands.",
+    Locked = "Locks the floating countdown in place.\n\nOn: it cannot be dragged by accident.\nOff: drag it with the mouse to reposition it.",
+    Minimap = "Shows the Eagle Eye icon by your minimap.\n\nOff: hides it; the timer and floating widget are unaffected.",
+    Scale = "Size of the floating countdown widget.\n\nHigher = larger and easier to read. Lower = more compact.",
+    OverlayStyle = "Look of the screen during a break.\n\nSolid Blackout: fully covers the screen.\nSoft Dimming Vignette: dims the edges so you can still see the center.",
+    BreakOpacity = "How dark the break overlay is.\n\nHigher = closer to fully opaque. Lower = more of the game stays visible.",
+    FontFace = "Font used for the break countdown text. Changes how the countdown looks only.",
+    FontSize = "Size of the break countdown text.\n\nHigher = larger, easier to read from a distance.",
+    Outline = "Outline style on the break countdown text.\n\nThicker outlines are easier to read on bright backgrounds.",
+    MinimapShape = "Tells the minimap button how to sit on your minimap edge.\n\nAuto-detect works for most UIs. Pick Round or Square if the button floats off the edge with a custom minimap.",
+    Sounds = "Master switch for all sound alerts.\n\nOff: every warning, ready, start, end and cancel sound is muted.",
+    SoundWarning = "Sound played when the pre-break warning begins. Choose None (Mute) to silence this alert only.",
+    SoundReady = "Sound played when a break is due and waiting for you. Choose None (Mute) to silence this alert only.",
+    SoundStart = "Sound played when the break begins and the screen dims. Choose None (Mute) to silence this alert only.",
+    SoundEnd = "Sound played when a break finishes. Choose None (Mute) to silence this alert only.",
+    SoundCombat = "Sound played when a break is cancelled because you entered combat. Choose None (Mute) to silence this alert only.",
+    SoundReadyRepeat = "How often the ready chime repeats while a break is due and you have not started it.\n\nOff plays it once. Shorter intervals are harder to ignore but more annoying.",
+    AnnounceParty = "Sends your break start and end messages to party chat.\n\nOn: groupmates know why you stepped away.\nOff: nothing is sent to the party.",
+    AnnounceSolo = "Also shows the start and end messages in your own chat window when you are not in a group.\n\nOff: solo breaks show no chat message.",
+    AnnounceRaid = "Also sends break messages to raid chat when you are in a raid.\n\nOff: no messages go to the raid, even if party announcing is on.",
+    AnnounceEnd = "Announces when the break ends as well as when it starts.\n\nOff: only the start message is sent.",
+    StartMsg = "Text sent when a break starts. {distance} and {rest} are replaced with your distance and rest length. Press Enter to save.",
+    EndMsg = "Text sent when a break ends. {rest} is replaced with your rest length. Press Enter to save.",
+}
+
+local BUTTON_TIPS = {
+    ["Test Break"] = "Starts a short 5-second test break so you can preview the overlay and sounds.\n\nDoes not change your real work timer settings.",
+    ["Show / Center Widget"] = "Shows the floating countdown and moves it back to the center of the screen and resets its scale to 1. Useful if it was dragged off-screen.",
+    ["Open Event Log"] = "Opens the event log of warnings, breaks, interruptions and timer restores.",
+    ["Reset Minimap"] = "Puts the minimap button back at its default position.",
+    ["Reset Stats"] = "Clears your break statistics (completed, interrupted and aborted counts). This cannot be undone.",
+    ["404,-646"] = "Click, then press a key to bind the Safe Now action (confirms it is safe to start a break). Changes your key bindings.",
+}
+
+local function AttachTip(frame, text)
+    if not frame or not text then return end
+    frame:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(text, 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    frame:HookScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+end
+
 local function MakeCheckbox(parent, refs, id, label, x, y, get, set, tipText)
     local cb = Make("CheckButton", "EagleEye20Check" .. id, parent,
         "UICheckButtonTemplate", "InterfaceOptionsCheckButtonTemplate", "SettingsCheckboxTemplate")
@@ -120,6 +183,7 @@ local function MakeCheckbox(parent, refs, id, label, x, y, get, set, tipText)
     cb:SetScript("OnClick", function(self)
         set(self:GetChecked() and true or false)
     end)
+    tipText = TIPS[id] or tipText
     if tipText then
         cb:HookScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -160,6 +224,8 @@ local function MakeSlider(parent, refs, id, label, x, y, minv, maxv, step, fmt, 
     labelText:SetJustifyH("LEFT")
     labelText:SetTextColor(0.9, 0.9, 0.9)
 
+    AttachTip(s, TIPS[id])
+
     local updating = false
 
     local function paint(v)
@@ -196,6 +262,8 @@ local function MakeDropdown(parent, refs, id, label, x, y, width, items, get, se
     local dd = Make("Frame", "EagleEye20Drop" .. id, parent, "UIDropDownMenuTemplate")
     dd:SetPoint("TOPLEFT", parent, "TOPLEFT", x - 16, y - 14)
     UIDropDownMenu_SetWidth(dd, width)
+    AttachTip(dd, TIPS[id])
+    AttachTip(_G["EagleEye20Drop" .. id .. "Button"], TIPS[id])
 
     local function GetItemList()
         local list = {}
@@ -264,6 +332,7 @@ local function MakeEditbox(parent, refs, id, label, x, y, width, get, set)
     eb:SetWidth(width)
     eb:SetHeight(20)
     eb:SetAutoFocus(false)
+    AttachTip(eb, TIPS[id])
     eb:SetScript("OnEnterPressed", function(self)
         self:ClearFocus()
         set(self:GetText() or "")
@@ -288,6 +357,7 @@ local function MakePanelButton(parent, label, x, y, width, onClick)
     b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     b:SetText(label)
     b:SetScript("OnClick", onClick)
+    AttachTip(b, BUTTON_TIPS[label] or BUTTON_TIPS[x .. "," .. y])
     return b
 end
 
@@ -503,6 +573,15 @@ local function CreateMainPanel()
         function() return Profile().holdOnVehicle ~= false end,
         SetProfileValue("holdOnVehicle"),
         "Displays IN VEHICLE - WAITING and holds break prompts while in a vehicle.")
+
+    MakeSlider(page, refs, "Absence", "Absence reset", col2_x, -168, 1, 60, 1,
+        function(v) return string.format("Reset after away: %d min", v) end,
+        function() return math.floor((Profile().absenceResetSeconds or 300) / 60 + 0.5) end,
+        function(v)
+            if not ns.db then return end
+            ns.db.profile.absenceResetSeconds = math.floor(v) * 60
+            ns.Fire("SettingsChanged")
+        end, COL_W)
 
     MakeDropdown(page, refs, "Abort", "When break cancelled", col1_x, -168, DROP_W,
         ABORT_ITEMS,
@@ -842,12 +921,8 @@ local function CreateMainPanel()
 
     local verText = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     verText:SetPoint("TOPLEFT", page, "TOPLEFT", col1_x, -776)
-    verText:SetText(string.format("Eagle Eye 20/20/20 |cff00cc99v%s|r  |  WoW Classic Anniversary (Interface 20506)", ns.version or "0.20.0-alpha-tbc"))
+    verText:SetText(string.format("Eagle Eye 20/20/20 |cff00cc99v%s|r", ns.version or "0.20.0-alpha-tbc"))
     verText:SetTextColor(0.55, 0.60, 0.65)
-
-    local fixedFooter = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    fixedFooter:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -26, 6)
-    fixedFooter:SetText(string.format("EagleEye20 v%s", ns.version or "0.20.0-alpha"))
 
     HookPanelLifecycle(panel)
     ns.ConfigPanel = panel
@@ -895,6 +970,7 @@ local function CreateAudioPanel(parentCategory)
         play:SetHeight(22)
         play:SetPoint("TOPLEFT", page, "TOPLEFT", 220, y - 14)
         play:SetText("Play")
+        AttachTip(play, "Previews this sound at the current volume.")
         play:SetScript("OnClick", function()
             local path = Profile()[row.key]
             if path and path ~= "" then

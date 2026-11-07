@@ -32,7 +32,8 @@ end
 _G["EagleEye20_PauseResume_Binding"] = EagleEye20_PauseResume_Binding
 
 ns.name = AddonName
-ns.version = "0.20.0-alpha-tbc"
+local metaFn = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+ns.version = (metaFn and metaFn(AddonName, "Version")) or "unknown"
 ns.MEDIA = "Interface\\AddOns\\EagleEye20\\Textures\\"
 
 -- The client is WoW Classic Anniversary (TBC, interface 20506), a modern
@@ -175,6 +176,7 @@ local defaults = {
         holdOnDeath = true,
         holdOnVehicle = true,
         autoResetOnAFK = true,
+    absenceResetSeconds = 300,
         promptOnTaxi = true,
         autoStartInInn = false,
 
@@ -713,6 +715,7 @@ end
 
 local ticker = CreateFrame("Frame", "EagleEye20Ticker", UIParent)
 local accumulator = 0
+local saveAccum = 0
 local TICK = 0.1
 
 ticker:SetScript("OnUpdate", function(_, elapsed)
@@ -721,7 +724,66 @@ ticker:SetScript("OnUpdate", function(_, elapsed)
     local dt = accumulator
     accumulator = 0
     ns.Tick(dt)
+    saveAccum = saveAccum + dt
+    if saveAccum >= 5 then
+        saveAccum = 0
+        ns.SaveTimer()
+    end
 end)
+
+-- Timer persistence: snapshot is stored in SavedVariables with a wall-clock
+-- timestamp so /reload, relog or restart resumes where it left off, minus the
+-- real time that passed. A short gap never cancels a due break; only a long
+-- absence (profile.absenceResetSeconds, default 5 min) starts the work timer fresh.
+function ns.SaveTimer()
+    if not dbReady or not ns.db then return end
+    ns.db.timer = {
+        state = ns.state,
+        timeRemaining = ns.timeRemaining,
+        resumeState = ns.resumeState,
+        savedAt = time(),
+    }
+end
+
+function ns.RestoreTimer()
+    local t = ns.db and ns.db.timer
+    if type(t) ~= "table" or type(t.savedAt) ~= "number" then return end
+    local p = ns.db.profile
+    if not p.enabled then return end
+    local gap = math.max(0, time() - t.savedAt)
+    local state = t.state
+    local remaining = tonumber(t.timeRemaining) or p.workDuration
+
+    if gap >= (p.absenceResetSeconds or 300) then
+        ns.timeRemaining = p.workDuration
+        if state == ns.PAUSED then
+            ns.resumeState = t.resumeState
+            ns.SetState(ns.PAUSED)
+        end
+        ns.Log("TIMER_RESTORED", string.format("Away %ds - work timer reset", gap))
+        return
+    end
+
+    if state == ns.RESTING then
+        -- Reloaded mid-break: the break is still owed.
+        ns.timeRemaining = 0
+        ns.SetState(ns.READY_WAITING)
+    elseif state == ns.RUNNING or state == ns.PREPARE then
+        remaining = remaining - gap
+        if remaining <= 0 then
+            ns.timeRemaining = 0
+            ns.SetState(ns.READY_WAITING)
+        else
+            ns.timeRemaining = remaining
+            ns.SetState(remaining <= (p.warningDuration or 60) and ns.PREPARE or ns.RUNNING)
+        end
+    elseif state == ns.PAUSED or state == ns.READY_WAITING then
+        ns.timeRemaining = remaining
+        ns.resumeState = t.resumeState
+        ns.SetState(state)
+    end
+    ns.Log("TIMER_RESTORED", string.format("Resumed after %ds, %ds left", gap, math.floor(ns.timeRemaining)))
+end
 
 local function InitDB()
     if type(EagleEye20DB) ~= "table" then
@@ -742,6 +804,7 @@ local function InitDB()
 
     ns.timeRemaining = ns.db.profile.workDuration
     ns.SetState(ns.db.profile.enabled and ns.RUNNING or ns.PAUSED)
+    ns.RestoreTimer()
 
     for i = 1, #initQueue do
         local ok, err = pcall(initQueue[i])
@@ -757,7 +820,12 @@ end
 
 local boot = CreateFrame("Frame", "EagleEye20Boot")
 boot:RegisterEvent("ADDON_LOADED")
+boot:RegisterEvent("PLAYER_LOGOUT")
 boot:SetScript("OnEvent", function(self, event, arg1)
+    if event == "PLAYER_LOGOUT" then
+        ns.SaveTimer()
+        return
+    end
     if event == "ADDON_LOADED" and arg1 == AddonName then
         self:UnregisterEvent("ADDON_LOADED")
         InitDB()

@@ -2,6 +2,19 @@
 
 All notable changes to Eagle Eye 20/20/20 are documented here.
 
+## 0.22.0-beta
+
+### Added
+
+- **Timer persistence** - the timer now survives `/reload`, relog and client restarts. State and a wall-clock timestamp are saved to `EagleEye20DB.timer` every 5 seconds and on logout. On load, the time spent away is subtracted from the work timer.
+- A break that was due stays due after a reload, and a break interrupted by a reload is still owed.
+- **Absence reset option** - new "Reset after away" slider (1-60 min, default 5 min, `absenceResetSeconds`). Being away at least this long counts as a real break and the work timer starts fresh.
+- `TIMER_RESTORED` log entries describe each restore.
+
+### Fixed
+
+- The version shown in the options panel, log header and minimap tooltip was hardcoded and out of date. `ns.version` is now read from the TOC `## Version` field.
+
 ## 0.20.0-alpha-tbc (TBC Anniversary port)
 
 ### Changed

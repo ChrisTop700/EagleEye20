@@ -185,6 +185,7 @@ local defaults = {
         widgetX = 0,
         widgetY = 0,
         widgetScale = 1.0,
+        widgetStyle = "PANEL",
         showWidget = true,
         showMinimap = true,
         minimapAngle = 250,
@@ -568,6 +569,7 @@ function ns.ConfirmSafe(force)
     local p = ns.db.profile
     ns.restTimer = p.restDuration
     ns.timeRemaining = 0
+    ns.taxiPrompt = false
     if ns.AnnounceBreakStart then
         ns.AnnounceBreakStart()
     end
@@ -864,15 +866,77 @@ local function PrintHelp()
     ns.Print("Commands:")
     ns.Print("  /ee20 start | pause | reset")
     ns.Print("  /ee20 safe | confirm  - start the break when safe")
+    ns.Print("  /ee20 action  - smart action (Safe Now / Pause / Shift=Snooze / Ctrl=Reset)")
     ns.Print("  /ee20 snooze [seconds]")
     ns.Print("  /ee20 preset [20|30|45|60|custom]")
     ns.Print("  /ee20 log")
     ns.Print("  /ee20 lock  - lock or unlock the floating widget")
+    ns.Print("  /ee20 style [panel|button|macro]  - switch widget/action bar mode")
+    ns.Print("  /ee20 macro  - create & pick up an Action Bar macro")
     ns.Print("  /ee20 widget | show  - show or hide the floating countdown widget")
     ns.Print("  /ee20 minimap  - show or hide the minimap button")
     ns.Print("  /ee20 panic  - force-clear the break overlay if it gets stuck")
     ns.Print("  /ee20 taint  - show which protected calls were blocked this session")
     ns.Print("  /ee20 test  - 5 second test cycle")
+end
+
+function ns.DoSmartAction()
+    if not ns.db then return false end
+    if IsControlKeyDown and IsControlKeyDown() then
+        ns.ResetTimer()
+        ns.Print("Timer reset to " .. ns.FormatTime(ns.timeRemaining) .. ".")
+        return true
+    end
+    if IsShiftKeyDown and IsShiftKeyDown() then
+        if ns.Snooze() then
+            ns.Print("Snoozed. Next gate in " .. ns.FormatTime(ns.timeRemaining) .. ".")
+            return true
+        end
+        return false
+    end
+    if ns.state == ns.READY_WAITING or ns.state == ns.PREPARE or ns.taxiPrompt then
+        return ns.ConfirmSafe(ns.taxiPrompt)
+    elseif ns.state == ns.PAUSED then
+        return ns.ResumeTimer()
+    else
+        return ns.PauseTimer()
+    end
+end
+
+function ns.CreateOrPickupMacro()
+    if InCombatLockdown and InCombatLockdown() then
+        ns.Print("Cannot create or pick up macros while in combat.")
+        return false
+    end
+    if not (GetMacroIndexByName and CreateMacro and PickupMacro) then
+        ns.Print("Macro API is not available on this client.")
+        return false
+    end
+    local macroName = "EagleEye20"
+    local macroIcon = "Ability_Hunter_EagleEye"
+    local macroBody = "/ee20 action"
+    local idx = GetMacroIndexByName(macroName)
+    if not idx or idx == 0 then
+        local ok, res = pcall(CreateMacro, macroName, macroIcon, macroBody, false)
+        if not ok or not res or res == 0 then
+            -- Fallback to per-character macro slot if account-wide slots are full
+            ok, res = pcall(CreateMacro, macroName, macroIcon, macroBody, true)
+        end
+        if ok and res and res > 0 then
+            idx = res
+            ns.Print("Created macro '" .. macroName .. "'. Drop it onto any action bar slot!")
+        else
+            ns.Print("Could not create macro (macro slots may be full).")
+            return false
+        end
+    else
+        if EditMacro then
+            pcall(EditMacro, idx, macroName, macroIcon, macroBody)
+        end
+        ns.Print("Picked up '" .. macroName .. "' macro. Drop it onto any action bar slot!")
+    end
+    pcall(PickupMacro, idx)
+    return true
 end
 
 local function Trim(s)
@@ -925,6 +989,43 @@ local function SlashHandler(msg)
         ns.Print("Timer reset to " .. ns.FormatTime(ns.timeRemaining) .. ".")
     elseif cmd == "safe" or cmd == "confirm" then
         ns.ConfirmSafe()
+    elseif cmd == "action" then
+        ns.DoSmartAction()
+    elseif cmd == "macro" then
+        ns.CreateOrPickupMacro()
+    elseif cmd == "style" then
+        if ns.db then
+            local p = ns.db.profile
+            local arg = (rest or ""):lower()
+            if arg == "button" or arg == "action" or arg == "actionbar" then
+                p.widgetStyle = "ACTION_BUTTON"
+                p.showWidget = true
+            elseif arg == "macro" or arg == "bar" or arg == "none" then
+                p.widgetStyle = "MACRO_ONLY"
+                p.showWidget = false
+            elseif arg == "panel" or arg == "classic" or arg == "widget" then
+                p.widgetStyle = "PANEL"
+                p.showWidget = true
+            else
+                if p.widgetStyle == "ACTION_BUTTON" then
+                    p.widgetStyle = "MACRO_ONLY"
+                    p.showWidget = false
+                elseif p.widgetStyle == "MACRO_ONLY" then
+                    p.widgetStyle = "PANEL"
+                    p.showWidget = true
+                else
+                    p.widgetStyle = "ACTION_BUTTON"
+                    p.showWidget = true
+                end
+            end
+            if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
+            ns.Fire("SettingsChanged")
+            ns.Fire("ConfigRefresh")
+            local modeLabel = (p.widgetStyle == "ACTION_BUTTON" and "Action Bar Button")
+                or (p.widgetStyle == "MACRO_ONLY" and "Action Bar Macro Only")
+                or "Classic Panel"
+            ns.Print("Display mode set to: " .. modeLabel .. ".")
+        end
     elseif cmd == "snooze" then
         if ns.Snooze(tonumber(rest)) then
             ns.Print("Snoozed. Next gate in " .. ns.FormatTime(ns.timeRemaining) .. ".")
@@ -947,6 +1048,9 @@ local function SlashHandler(msg)
             p.widgetX = 0
             p.widgetY = 0
             p.showWidget = true
+            if p.widgetStyle == "MACRO_ONLY" then
+                p.widgetStyle = "PANEL"
+            end
             p.enabled = true
             if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
             local w = ns.Widget or _G["EagleEye20Widget"]

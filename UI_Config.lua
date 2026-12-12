@@ -30,6 +30,12 @@ local MINIMAP_SHAPE_ITEMS = {
     { text = "Square minimap", value = "SQUARE" },
 }
 
+local WIDGET_STYLE_ITEMS = {
+    { text = "Classic Panel", value = "PANEL" },
+    { text = "Action Bar Button", value = "ACTION_BUTTON" },
+    { text = "Action Bar Macro Only", value = "MACRO_ONLY" },
+}
+
 local OVERLAY_STYLE_ITEMS = {
     { text = "Solid Blackout", value = "SOLID" },
     { text = "Soft Dimming Vignette", value = "VIGNETTE" },
@@ -125,6 +131,7 @@ local TIPS = {
     FontSize = "Size of the break countdown text.\n\nHigher = larger, easier to read from a distance.",
     Outline = "Outline style on the break countdown text.\n\nThicker outlines are easier to read on bright backgrounds.",
     MinimapShape = "Tells the minimap button how to sit on your minimap edge.\n\nAuto-detect works for most UIs. Pick Round or Square if the button floats off the edge with a custom minimap.",
+    WidgetStyle = "Chooses how Eagle Eye is displayed on your screen.\n\nClassic Panel: regular floating rectangular widget with separate Pause, Reset, Lock, and Log buttons.\nAction Bar Button: compact 38x38 square floating button with icon, cooldown sweep, and click shortcuts designed to sit alongside your action bars.\nAction Bar Macro Only: hides the floating widget so you can run Eagle Eye directly from a real Action Bar button using the Grab Action Bar Macro button.",
     Sounds = "Master switch for all sound alerts.\n\nOff: every warning, ready, start, end and cancel sound is muted.",
     SoundWarning = "Sound played when the pre-break warning begins. Choose None (Mute) to silence this alert only.",
     SoundReady = "Sound played when a break is due and waiting for you. Choose None (Mute) to silence this alert only.",
@@ -146,6 +153,7 @@ local BUTTON_TIPS = {
     ["Open Event Log"] = "Opens the event log of warnings, breaks, interruptions and timer restores.",
     ["Reset Minimap"] = "Puts the minimap button back at its default position.",
     ["Reset Stats"] = "Clears your break statistics (completed, interrupted and aborted counts). This cannot be undone.",
+    ["Grab Action Bar Macro"] = "Creates (or updates) an EagleEye20 macro and picks it up onto your cursor so you can drop it into any Action Bar button slot.\n\nMacro click behavior:\n- Normal click: Safe Now (when due/flying) or Pause / Resume\n- Shift + click: Snooze\n- Ctrl + click: Reset timer",
     ["404,-646"] = "Click, then press a key to bind the Safe Now action (confirms it is safe to start a break). Changes your key bindings.",
 }
 
@@ -632,12 +640,16 @@ local function CreateMainPanel()
     MakeSectionHeader("DISPLAY & APPEARANCE", -374)
 
     MakeCheckbox(page, refs, "ShowWidget", "Show floating widget", col1_x, -402,
-        function() return Profile().showWidget ~= false end,
+        function() return Profile().showWidget ~= false and Profile().widgetStyle ~= "MACRO_ONLY" end,
         function(v)
             if not ns.db then return end
             ns.db.profile.showWidget = v and true or false
+            if v and ns.db.profile.widgetStyle == "MACRO_ONLY" then
+                ns.db.profile.widgetStyle = "PANEL"
+            end
             if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
             ns.Fire("SettingsChanged")
+            RefreshPanel(panel)
         end,
         "Displays the compact draggable floating countdown timer frame on your screen.")
 
@@ -743,6 +755,24 @@ local function CreateMainPanel()
             ns.Fire("SettingsChanged")
         end)
 
+    MakeDropdown(page, refs, "WidgetStyle", "Display mode (Widget / Action Bar)", col2_x, -554, DROP_W,
+        WIDGET_STYLE_ITEMS,
+        function() return Profile().widgetStyle or "PANEL" end,
+        function(v)
+            if not ns.db then return end
+            ns.db.profile.widgetStyle = v
+            ns.db.profile.showWidget = (v ~= "MACRO_ONLY")
+            if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
+            ns.Fire("SettingsChanged")
+            RefreshPanel(panel)
+        end)
+
+    MakePanelButton(page, "Grab Action Bar Macro", col3_x, -570, COL_W, function()
+        if ns.CreateOrPickupMacro then
+            ns.CreateOrPickupMacro()
+        end
+    end)
+
     -- =========================================================================
     -- GROUP 4: ACTIONS & KEYBINDINGS
     -- =========================================================================
@@ -761,6 +791,9 @@ local function CreateMainPanel()
         p.widgetY = 0
         p.widgetScale = 1
         p.showWidget = true
+        if p.widgetStyle == "MACRO_ONLY" then
+            p.widgetStyle = "PANEL"
+        end
         p.enabled = true
         if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
         local w = ns.Widget or _G["EagleEye20Widget"]

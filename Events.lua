@@ -84,11 +84,13 @@ local function CheckTaxi()
     if onTaxi and p.promptOnTaxi and p.enabled then
         if not taxiPrompted and ns.state == ns.RUNNING and ns.timeRemaining < 300 then
             taxiPrompted = true
+            ns.taxiPrompt = true
             ns.Log("TAXI_PROMPT", "Flight path boarded with under 5 minutes remaining")
             ns.Fire("TaxiPrompt")
         end
     elseif taxiPrompted then
         taxiPrompted = false
+        ns.taxiPrompt = false
         ns.Fire("TaxiEnd")
     end
 end

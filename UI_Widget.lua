@@ -2,6 +2,7 @@ local AddonName, ns = ...
 
 local WIDTH, HEIGHT = 180, 52
 local EXPANDED_HEIGHT = 76
+local AB_SIZE = 38
 local BAR_INSET = 2
 
 local f
@@ -9,6 +10,13 @@ local countText, headerText, combatText, headerIcon
 local barTrack, barFill
 local pauseBtn, resetBtn, logBtn, lockBtn
 local safeBtn, snooze1Btn, snooze2Btn
+local panelElements = {}
+
+local abIcon, abCooldown, abHighlight, abPushed, abCountText, abBadgeText
+local abElements = {}
+local isDragging = false
+local lastCdState, lastCdTotal, lastCdStart, lastCdExpectedEnd
+
 local tip
 
 local taxiPrompt = false
@@ -106,11 +114,18 @@ local function MakeTip()
     tip:Hide()
 end
 
+local function IsActionButtonStyle()
+    local p = ns.db and ns.db.profile
+    return p and p.widgetStyle == "ACTION_BUTTON"
+end
+
 local function ShowTip(owner, text)
     if not tip then MakeTip() end
     tip.text:SetText(text)
-    tip:SetWidth(tip.text:GetStringWidth() + 18)
-    tip:SetHeight(22)
+    local w = tip.text:GetStringWidth() or 120
+    local h = tip.text:GetStringHeight() or 12
+    tip:SetWidth(w + 18)
+    tip:SetHeight(math.max(22, h + 10))
     tip:Show()
     UpdateTipPosition()
 end
@@ -122,6 +137,18 @@ end
 local function GetWidgetTipText()
     local p = ns.db and ns.db.profile
     local lockStatus = (p and p.locked) and "Locked" or "Unlocked"
+    if IsActionButtonStyle() then
+        local state = ns.state or ns.RUNNING
+        local rem = (state == ns.RESTING) and (ns.restTimer or 0) or (ns.timeRemaining or 0)
+        local actionLabel = (state == ns.READY_WAITING or state == ns.PREPARE or taxiPrompt) and "Safe Now" or (state == ns.PAUSED and "Resume" or "Pause")
+        return string.format(
+            "Eagle Eye 20/20/20 (%s | %s)\nLClick: %s | Shift+LClick: Snooze | Ctrl+RClick: Reset\nRClick: Options | Shift+RClick: %s | Drag: Move",
+            ns.FormatTime and ns.FormatTime(rem) or "00:00",
+            lockStatus,
+            actionLabel,
+            (p and p.locked) and "Unlock" or "Lock"
+        )
+    end
     return "Eagle Eye (" .. lockStatus .. ") | Drag: Move | Shift+RClick: Lock | RClick: Options"
 end
 
@@ -242,11 +269,18 @@ local function CreateWidget()
 
     f:SetScript("OnDragStart", function(self)
         if ns.db and not ns.db.profile.locked then
+            isDragging = true
+            if abPushed then abPushed:Hide() end
             self:StartMoving()
         end
     end)
     f:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function() isDragging = false end)
+        else
+            isDragging = false
+        end
         if not ns.db then return end
         local point, _, relPoint, x, y = self:GetPoint()
         local p = ns.db.profile
@@ -255,8 +289,23 @@ local function CreateWidget()
         p.widgetX = math.floor((x or 0) + 0.5)
         p.widgetY = math.floor((y or 0) + 0.5)
     end)
+    f:SetScript("OnMouseDown", function(_, button)
+        if button == "LeftButton" and IsActionButtonStyle() and abPushed then
+            abPushed:Show()
+        end
+    end)
     f:SetScript("OnMouseUp", function(self, button)
-        if button == "RightButton" then
+        if abPushed then abPushed:Hide() end
+        if isDragging then
+            isDragging = false
+            return
+        end
+        if button == "LeftButton" and IsActionButtonStyle() then
+            if ns.DoSmartAction then
+                ns.DoSmartAction()
+            end
+            RefreshWidgetTip()
+        elseif button == "RightButton" then
             if IsShiftKeyDown() then
                 if ns.db then
                     local p = ns.db.profile
@@ -266,6 +315,12 @@ local function CreateWidget()
                     ns.Fire("ConfigRefresh")
                     RefreshWidgetTip()
                 end
+            elseif IsControlKeyDown() and IsActionButtonStyle() then
+                if ns.ResetTimer then
+                    ns.ResetTimer()
+                    ns.Print("Timer reset to " .. ns.FormatTime(ns.timeRemaining) .. ".")
+                end
+                RefreshWidgetTip()
             else
                 if ns.OpenConfig then
                     ns.OpenConfig()
@@ -274,9 +329,16 @@ local function CreateWidget()
         end
     end)
     f:SetScript("OnEnter", function(self)
+        if IsActionButtonStyle() and abHighlight then
+            abHighlight:Show()
+        end
         ShowTip(self, GetWidgetTipText())
     end)
-    f:SetScript("OnLeave", HideTip)
+    f:SetScript("OnLeave", function()
+        if abHighlight then abHighlight:Hide() end
+        if abPushed then abPushed:Hide() end
+        HideTip()
+    end)
 
     headerIcon = f:CreateTexture(nil, "ARTWORK")
     headerIcon:SetTexture(ns.MEDIA .. "IconRound")
@@ -364,16 +426,74 @@ local function CreateWidget()
     end)
     snooze2Btn:SetPoint("BOTTOMLEFT", snooze1Btn, "BOTTOMRIGHT", 4, 0)
 
+    panelElements = {
+        headerIcon, headerText, logBtn, resetBtn, pauseBtn, lockBtn,
+        countText, barTrack, barFill, combatText, safeBtn, snooze1Btn, snooze2Btn,
+    }
+
+    -- Action Bar Button style elements
+    abIcon = f:CreateTexture(nil, "ARTWORK")
+    abIcon:SetTexture(ns.MEDIA .. "Icon")
+    abIcon:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+    abIcon:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -2)
+    abIcon:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2)
+    abIcon:Hide()
+
+    local okCd, cd = pcall(CreateFrame, "Cooldown", "EagleEye20WidgetCooldown", f, "CooldownFrameTemplate")
+    if not okCd or not cd then
+        cd = CreateFrame("Cooldown", "EagleEye20WidgetCooldown", f)
+    end
+    abCooldown = cd
+    abCooldown:SetAllPoints(abIcon)
+    if abCooldown.SetDrawEdge then pcall(abCooldown.SetDrawEdge, abCooldown, false) end
+    if abCooldown.SetHideCountdownNumbers then pcall(abCooldown.SetHideCountdownNumbers, abCooldown, true) end
+    if abCooldown.SetSwipeColor then pcall(abCooldown.SetSwipeColor, abCooldown, 0, 0, 0, 0.55) end
+    abCooldown:Hide()
+
+    abHighlight = f:CreateTexture(nil, "OVERLAY")
+    abHighlight:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+    abHighlight:SetBlendMode("ADD")
+    abHighlight:SetAllPoints(abIcon)
+    abHighlight:Hide()
+
+    abPushed = f:CreateTexture(nil, "OVERLAY")
+    abPushed:SetTexture("Interface\\Buttons\\UI-Quickslot-Depress")
+    abPushed:SetAllPoints(abIcon)
+    abPushed:Hide()
+
+    abCountText = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    abCountText:SetPoint("CENTER", f, "CENTER", 0, 0)
+    abCountText:SetText("20:00")
+    ApplyFont(abCountText, 11)
+    abCountText:Hide()
+
+    abBadgeText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    abBadgeText:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
+    abBadgeText:SetText("")
+    ApplyFont(abBadgeText, 8)
+    abBadgeText:Hide()
+
+    abElements = { abIcon, abCooldown, abCountText, abBadgeText }
+
     f:SetScript("OnUpdate", function(_, elapsed)
         if not ns.db then return end
-        if ns.state == ns.READY_WAITING then
+        local state = ns.state or ns.RUNNING
+        if state == ns.READY_WAITING then
             pulse = pulse + elapsed
             local color = ns.COLORS[ns.READY_WAITING]
             local alpha = 0.45 + 0.55 * math.abs(math.sin(pulse * 3))
             SetWidgetBorderColor(color.r, color.g, color.b, alpha)
         else
             pulse = 0
-            SetWidgetBorderColor(0.00, 0.80, 0.60, 1.0)
+            if IsActionButtonStyle() then
+                local color = ns.COLORS[state] or ns.COLORS[ns.RUNNING]
+                if taxiPrompt and state == ns.RUNNING then
+                    color = ns.COLORS[ns.PREPARE]
+                end
+                SetWidgetBorderColor(color.r, color.g, color.b, 0.95)
+            else
+                SetWidgetBorderColor(0.00, 0.80, 0.60, 1.0)
+            end
         end
     end)
 
@@ -381,10 +501,47 @@ local function CreateWidget()
     return f
 end
 
+local function SyncActionButtonCooldown(state, remaining, total)
+    if not abCooldown then return end
+    if state == ns.PAUSED or state == ns.READY_WAITING or total <= 0 or remaining <= 0 then
+        if lastCdState ~= state or lastCdTotal ~= 0 then
+            if abCooldown.Clear then
+                abCooldown:Clear()
+            elseif abCooldown.SetCooldown then
+                abCooldown:SetCooldown(0, 0)
+            end
+            lastCdState = state
+            lastCdTotal = 0
+            lastCdStart = nil
+            lastCdExpectedEnd = nil
+        end
+        return
+    end
+
+    local now = GetTime()
+    local expectedRem = lastCdExpectedEnd and (lastCdExpectedEnd - now) or -999
+    if lastCdState ~= state or lastCdTotal ~= total or math.abs(remaining - expectedRem) > 1.5 then
+        local elapsed = math.max(0, total - remaining)
+        local start = now - elapsed
+        if abCooldown.SetCooldown then
+            pcall(abCooldown.SetCooldown, abCooldown, start, total)
+        end
+        lastCdState = state
+        lastCdTotal = total
+        lastCdStart = start
+        lastCdExpectedEnd = start + total
+    end
+end
+
+local function IsMacroOnlyStyle()
+    local p = ns.db and ns.db.profile
+    return p and p.widgetStyle == "MACRO_ONLY"
+end
+
 local function ApplyLayout()
     if not f or not ns.db then return end
     local p = ns.db.profile
-    if not p.enabled or (p.showWidget == false) then
+    if not p.enabled or (p.showWidget == false) or IsMacroOnlyStyle() then
         f:Hide()
         return
     end
@@ -393,7 +550,44 @@ local function ApplyLayout()
     f:SetScale(p.widgetScale or 1)
     f:SetFrameStrata("HIGH")
     f:SetFrameLevel(100)
-    ApplyFont(countText, p.fontSize or 20)
+
+    if IsActionButtonStyle() then
+        f:SetWidth(AB_SIZE)
+        f:SetHeight(AB_SIZE)
+        for _, el in ipairs(panelElements) do
+            if el then el:Hide() end
+        end
+        if abIcon then abIcon:Show() end
+        if abCooldown then abCooldown:Show() end
+        if abCountText then
+            ApplyFont(abCountText, 11)
+            abCountText:Show()
+        end
+        if abBadgeText then
+            ApplyFont(abBadgeText, 8)
+        end
+    else
+        f:SetWidth(WIDTH)
+        f:SetHeight(HEIGHT)
+        for _, el in ipairs(abElements) do
+            if el then el:Hide() end
+        end
+        if abHighlight then abHighlight:Hide() end
+        if abPushed then abPushed:Hide() end
+        if headerIcon then headerIcon:Show() end
+        if headerText then headerText:Show() end
+        if logBtn then logBtn:Show() end
+        if resetBtn then resetBtn:Show() end
+        if pauseBtn then pauseBtn:Show() end
+        if lockBtn then lockBtn:Show() end
+        if countText then
+            ApplyFont(countText, p.fontSize or 20)
+            countText:Show()
+        end
+        if barTrack then barTrack:Show() end
+        if barFill then barFill:Show() end
+    end
+
     f:Show()
     f:Raise()
 end
@@ -402,7 +596,7 @@ local function Update()
     if not f or not ns.db then return end
     local p = ns.db.profile
 
-    if not p.enabled or (p.showWidget == false) then
+    if not p.enabled or (p.showWidget == false) or IsMacroOnlyStyle() then
         f:Hide()
         return
     end
@@ -418,6 +612,59 @@ local function Update()
     if state == ns.RESTING then
         remaining = ns.restTimer or 0
     end
+
+    local safe, reason = true, nil
+    if ns.IsContextSafe then
+        safe, reason = ns.IsContextSafe()
+    else
+        safe = not combat
+        reason = combat and "IN COMBAT - WAITING" or nil
+    end
+
+    if IsActionButtonStyle() then
+        local total = (state == ns.RESTING) and math.max(1, p.restDuration or 20) or math.max(1, p.workDuration or 1200)
+        SyncActionButtonCooldown(state, remaining, total)
+
+        if abIcon and abIcon.SetDesaturated then
+            local dim = (state == ns.PAUSED) or ((state == ns.READY_WAITING or state == ns.PREPARE) and not safe)
+            pcall(abIcon.SetDesaturated, abIcon, dim)
+        end
+
+        if abCountText then
+            if state == ns.READY_WAITING then
+                abCountText:SetText(safe and "SAFE" or "WAIT")
+                if safe then
+                    abCountText:SetTextColor(1.0, 0.35, 0.35)
+                else
+                    abCountText:SetTextColor(0.95, 0.65, 0.25)
+                end
+            elseif state == ns.RESTING then
+                abCountText:SetText(tostring(math.max(0, math.ceil(remaining))) .. "s")
+                abCountText:SetTextColor(0.10, 0.95, 0.70)
+            elseif state == ns.PAUSED then
+                abCountText:SetText("II")
+                abCountText:SetTextColor(0.75, 0.75, 0.80)
+            elseif state == ns.PREPARE then
+                abCountText:SetText(ns.FormatTime(remaining))
+                abCountText:SetTextColor(1.0, 0.75, 0.15)
+            else
+                abCountText:SetText(ns.FormatTime(remaining))
+                abCountText:SetTextColor(0.95, 0.98, 1.0)
+            end
+        end
+
+        if abBadgeText then
+            if taxiPrompt and state == ns.RUNNING then
+                abBadgeText:SetText("FLY")
+                abBadgeText:SetTextColor(0.95, 0.65, 0.10)
+                abBadgeText:Show()
+            else
+                abBadgeText:Hide()
+            end
+        end
+        return
+    end
+
     countText:SetText(ns.FormatTime(remaining))
     countText:SetTextColor(color.r, color.g, color.b)
 
@@ -445,14 +692,6 @@ local function Update()
         else
             lockBtn.label:SetTextColor(0.0, 0.85, 0.65)
         end
-    end
-
-    local safe, reason = true, nil
-    if ns.IsContextSafe then
-        safe, reason = ns.IsContextSafe()
-    else
-        safe = not combat
-        reason = combat and "IN COMBAT - WAITING" or nil
     end
 
     local showSafe = (state == ns.PREPARE or state == ns.READY_WAITING or (taxiPrompt and state == ns.RUNNING))

@@ -5,7 +5,7 @@
 <h1 align="center">Eagle Eye 20/20/20 (<code>EagleEye20</code>)</h1>
 
 <p align="center">
-  A combat-aware 20-20-20 eye strain timer for <strong>World of Warcraft Classic Anniversary (The Burning Crusade)</strong>.
+  A combat-aware 20-20-20 eye strain timer for <strong>World of Warcraft</strong> (WoW Forever, Classic Anniversary TBC, and Retail).
 </p>
 
 Every cycle the addon counts down your screen time, then asks you to confirm you are in a safe spot before it blacks out the screen for a 20 second eye break. Because it is built for an active MMO, the break never traps you mid-pull: combat cancels the blackout, AFK pauses the clock, and flight paths offer an early break.
@@ -26,8 +26,14 @@ Every cycle the addon counts down your screen time, then asks you to confirm you
 - **Combat & death interrupt** - entering combat or dying during a break instantly restores the screen and returns to the safety gate.
 - **Repeating ready alert sound** - optional repeat chime interval (e.g., every 30s, 60s, or 2m) while holding in `READY_WAITING` out of combat so pending breaks aren't missed.
 - **Quick lock & widget polish** - mini `[U]`/`[L]` button directly on the widget to lock/unlock position, Shift+Right-Click shortcut, and `/ee20 lock`.
-- **Smart context** - pauses while AFK (auto-resets after 60s), offers a break while on a flight path with under 5 minutes left, and can auto-start inside an inn or city.
-- **Event log and stats** - session and lifetime break counts, snoozes, combat interruptions, compliance rate, and a 100 entry timestamped history.
+- **Display modes & Action Bar Macro** - choose between the **Standard Panel**, compact **Action Bar Button** (with radial cooldown sweep), or **Action Bar Macro Only** (`/ee20 macro` creates a smart `/ee20 action` macro).
+- **Appearance & Themes** - customize Running, Prepare, and Ready state accent colors, widget background color/opacity, and border color/style (`Accent`, `Thick`, `Thin`, `None`).
+- **Timer persistence** - survives `/reload`, relogs, and client restarts with configurable away-reset threshold (`Reset after away`, 1–60 min).
+- **Smart context** - pauses while AFK (auto-resets after 60s), offers a break during flight paths or batch tradeskill crafting with under 5 minutes left, and can auto-start inside an inn or city.
+- **Wellness & Goals (opt-in)** - optional post-break micro-exercise & posture tips and independent hourly hydration/movement reminders, both combat-aware.
+- **Event log, streaks, milestones & export** - session and lifetime break counts, configurable compliance goal (default 90%), daily/weekly streaks, 8 unlockable milestones, 100-entry history, and **Text / CSV / Markdown / JSON** export.
+- **Per-character & activity profiles** - switch between `Default`, `Raiding`, `Leveling`, `Crafting`, or custom profiles per character, plus a 1-click **Reset to Defaults** option.
+- **LibDataBroker (LDB) support** - optional zero-dependency data feed for TitanPanel, ChocolateBar, ElvUI, and other broker bars.
 - **Party announcements** - optional start/end messages to `PARTY` (or `RAID` with the extra opt-in), with `{distance}` and `{rest}` tokens.
 - **Minimap button** - the Eagle Eye icon sits on the minimap rim (left-click opens options, right-click pauses or resumes, drag to reposition, `/ee20 minimap` to hide it).
 - **Flat modern UI** - no external libraries, no Blizzard dialog chrome. The logo artwork is used in the options header and the break screen.
@@ -49,8 +55,14 @@ All of `/ee20`, `/eagleeye20` and `/202020` work.
 | `/ee20 pause` | Pause the timer |
 | `/ee20 reset` | Reset the work timer to a full cycle |
 | `/ee20 safe` or `/ee20 confirm` | Confirm you are safe and start the break |
+| `/ee20 action` | Smart action (Safe Now / Pause / Shift=Snooze / Ctrl=Reset) |
 | `/ee20 snooze [seconds]` | Push the break gate back (default 60s) |
 | `/ee20 preset [20\|30\|45\|60\|custom]` | Switch the timer scheme |
+| `/ee20 profile [name\|list\|new\|delete]` | Manage or switch activity profiles |
+| `/ee20 style [panel\|button\|macro]` | Switch widget / Action Bar display mode |
+| `/ee20 macro` | Create and pick up the smart Action Bar macro |
+| `/ee20 defaults` | Reset active profile to factory defaults |
+| `/ee20 hydrate` / `/ee20 exercise` | Preview hourly hydration or post-break exercise toast |
 | `/ee20 log` | Toggle the event log window |
 | `/ee20 lock` | Lock or unlock the floating widget |
 | `/ee20 widget` or `/ee20 show` | Show or hide the floating countdown widget |
@@ -76,29 +88,10 @@ Both the blackout instruction (`LOOK X FEET AWAY`) and the default party message
 
 ## Compatibility
 
-- Interface `20506` (WoW Classic Anniversary, TBC). Built for the client's modern API: `BackdropTemplate`
-  frames, `IsInGroup`/`IsInRaid`, `Settings.RegisterCanvasLayoutCategory` options pages,
-  and `UIPanelScrollFrameTemplate` scrolling. A throttled `OnUpdate` ticker drives the
-  countdown, and legacy names (`strtrim`, `FauxScrollFrame*`, `math.atan2`,
-  `OptionsCheckButtonTemplate`) are avoided.
-- No addon dependencies, no LibStub, no Ace3.
+- Multi-flavor single build: WoW Forever (`16001`), WoW Classic Anniversary TBC (`20506`), and Retail (`120105`).
+- Built for the modern WoW API surface with Classic fallbacks: `BackdropTemplate` frames, `IsInGroup`/`IsInRaid`, `C_ChatInfo.SendChatMessage`, `Settings.RegisterCanvasLayoutCategory` options pages, `ColorPickerFrame:SetupColorPickerAndShow`, and `UIPanelScrollFrameTemplate` scrolling.
+- Zero required dependencies (optional `LibDataBroker-1.1` support if another addon provides `LibStub`).
 - SavedVariables: `EagleEye20DB`.
-
-## Planned Future Enhancements (Roadmap)
-
-- **Accent & Theme Color Customization:** Allow players to customize countdown state colors (Running teal, Prepare amber, Ready coral red) to match their custom UI theme or class colors.
-- **Widget Background & Border Styling:** Configurable mini-widget background color, opacity, and border styling options.
-- **Reset to Defaults Button:** A 1-click restore button in the options panel to reset all settings, schemes, and alerts back to factory default values.
-- **Tradeskill & Batch Crafting Detection:** Hook `UNIT_SPELLCAST_START` / `UNIT_SPELLCAST_STOP` to offer a `TAKE BREAK NOW` prompt during lengthy tradeskill crafting queues.
-- **Post-Break Micro-Exercise & Posture Routine (Optional):** Optional follow-up prompt/screen displayed *after* completing the 20-second eye rest (keeping the eye break dedicated to distance recovery), guiding through light neck/shoulder stretches and blinking resets.
-- **Hourly Health & Hydration Reminders:** Standalone or combined hourly prompt (every 60 minutes instead of every 20 minutes) encouraging drinking water, standing up, and posture checks.
-- **Gamification, Streaks & Configurable Compliance Target:**
-  - Configurable compliance threshold (defaults to 90%).
-  - Daily & weekly compliance streak counter displayed on the minimap tooltip and log window.
-  - Fun in-addon visual milestones/achievements (e.g., *Sharp Vision*, *Raid Medic*, *Marathon Gamer*).
-- **Per-Character Profiles & Quick Switching:**
-  - Multi-profile management (e.g., "Raiding", "Leveling", "Crafting") with fast profile switching via slash command or dropdown.
-  - LibDataBroker (LDB) data feed support for display in TitanPanel, ChocolateBar, and ElvUI bars.
 
 ## Changelog
 

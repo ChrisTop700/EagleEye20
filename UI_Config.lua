@@ -31,7 +31,7 @@ local MINIMAP_SHAPE_ITEMS = {
 }
 
 local WIDGET_STYLE_ITEMS = {
-    { text = "Classic Panel", value = "PANEL" },
+    { text = "Standard Panel", value = "PANEL" },
     { text = "Action Bar Button", value = "ACTION_BUTTON" },
     { text = "Action Bar Macro Only", value = "MACRO_ONLY" },
 }
@@ -39,6 +39,13 @@ local WIDGET_STYLE_ITEMS = {
 local OVERLAY_STYLE_ITEMS = {
     { text = "Solid Blackout", value = "SOLID" },
     { text = "Soft Dimming Vignette", value = "VIGNETTE" },
+}
+
+local BORDER_STYLE_ITEMS = {
+    { text = "Accent (State Color)", value = "ACCENT" },
+    { text = "Thick (2px Custom)", value = "THICK" },
+    { text = "Thin (1px Custom)", value = "THIN" },
+    { text = "None (Borderless)", value = "NONE" },
 }
 
 local READY_REPEAT_ITEMS = {
@@ -87,6 +94,21 @@ StaticPopupDialogs["EAGLEEYE20_CONFIRM_OVERWRITE"] = StaticPopupDialogs["EAGLEEY
     preferredIndex = 3,
 }
 
+StaticPopupDialogs["EAGLEEYE20_CONFIRM_DEFAULTS"] = StaticPopupDialogs["EAGLEEYE20_CONFIRM_DEFAULTS"] or {
+    text = "Reset all settings in the active profile (\"%s\") back to factory defaults?\n\nLifetime statistics and event logs will be preserved.",
+    button1 = YES or "Yes",
+    button2 = NO or "No",
+    OnAccept = function()
+        if ns.ResetProfileToDefaults then
+            ns.ResetProfileToDefaults()
+        end
+    end,
+    timeout = 0,
+    whileDead = 1,
+    hideOnEscape = 1,
+    preferredIndex = 3,
+}
+
 local function Profile()
     return ns.db and ns.db.profile
 end
@@ -110,6 +132,11 @@ local TIPS = {
     Enabled = "Master switch for the timer.\n\nOn: the work countdown runs and eye breaks are prompted.\nOff: the timer pauses and no warnings or breaks happen.",
     AFK = "Resets the work countdown if you are flagged AFK for 60 seconds or more.\n\nOn: stepping away from the keyboard counts as a rest, so you are not nagged right after you return.\nOff: the timer keeps counting down while AFK.",
     Taxi = "While on a flight path with under 5 minutes left, shows a Take Break Now button.\n\nOn: you can use a flight as your break.\nOff: flights never prompt you.",
+    Crafting = "While batch-crafting tradeskill items with under 5 minutes left, shows a BREAK NOW prompt.\n\nOn: lets you take an eye break during long crafting queues.\nOff: crafting never prompts you.",
+    WidgetBgAlpha = "Transparency of the floating widget background.\n\nLower = more see-through. Higher = more opaque.",
+    WidgetBorderStyle = "Controls how the floating widget border is drawn.\n\nAccent: uses the active timer state color.\nThick / Thin: uses your Custom Border Color.\nNone: borderless look.",
+    HydrationInterval = "Minutes between hourly hydration and posture reminders.\n\nRuns independently of the 20-minute eye break timer.",
+    ComplianceTarget = "Your target break compliance percentage.\n\nUsed to color your compliance rate in the Event Log and unlock the Marathon Gamer milestone.",
     Inn = "When a break is due and you are in an inn or rested city, the break starts automatically.\n\nOn: no need to confirm it is safe; the screen dims right away.\nOff: you always confirm the break yourself.",
     HoldDeath = "Holds break prompts while you are dead or running back as a ghost.\n\nOn: shows DEAD / GHOST - WAITING and the break waits until you are alive.\nOff: a break can start while you are dead.",
     HoldVehicle = "Holds break prompts while you are in a vehicle.\n\nOn: shows IN VEHICLE - WAITING and the break waits until you exit.\nOff: a break can start while in a vehicle.",
@@ -131,7 +158,7 @@ local TIPS = {
     FontSize = "Size of the break countdown text.\n\nHigher = larger, easier to read from a distance.",
     Outline = "Outline style on the break countdown text.\n\nThicker outlines are easier to read on bright backgrounds.",
     MinimapShape = "Tells the minimap button how to sit on your minimap edge.\n\nAuto-detect works for most UIs. Pick Round or Square if the button floats off the edge with a custom minimap.",
-    WidgetStyle = "Chooses how Eagle Eye is displayed on your screen.\n\nClassic Panel: regular floating rectangular widget with separate Pause, Reset, Lock, and Log buttons.\nAction Bar Button: compact 38x38 square floating button with icon, cooldown sweep, and click shortcuts designed to sit alongside your action bars.\nAction Bar Macro Only: hides the floating widget so you can run Eagle Eye directly from a real Action Bar button using the Grab Action Bar Macro button.",
+    WidgetStyle = "Chooses how Eagle Eye is displayed on your screen.\n\nStandard Panel: regular floating rectangular widget with separate Pause, Reset, Lock, and Log buttons.\nAction Bar Button: compact 38x38 square floating button with icon, cooldown sweep, and click shortcuts designed to sit alongside your action bars.\nAction Bar Macro Only: hides the floating widget so you can run Eagle Eye directly from a real Action Bar button using the Grab Action Bar Macro button.",
     Sounds = "Master switch for all sound alerts.\n\nOff: every warning, ready, start, end and cancel sound is muted.",
     SoundWarning = "Sound played when the pre-break warning begins. Choose None (Mute) to silence this alert only.",
     SoundReady = "Sound played when a break is due and waiting for you. Choose None (Mute) to silence this alert only.",
@@ -509,7 +536,7 @@ end
 local function CreateMainPanel()
     local panel, refs = CreatePage("EagleEye20MainOptions", "Eagle Eye 20/20/20")
 
-    local page = ScrollablePanel(panel, 820)
+    local page = ScrollablePanel(panel, 860)
 
     -- Header: 48x48 Addon Icon with Title and Subtitle (Logo kept off options)
     local icon = page:CreateTexture(nil, "ARTWORK")
@@ -595,6 +622,11 @@ local function CreateMainPanel()
         ABORT_ITEMS,
         function() return Profile().abortAction end,
         SetProfileValue("abortAction"))
+
+    MakeCheckbox(page, refs, "Crafting", "Prompt during batch crafting", col3_x, -172,
+        function() return Profile().promptOnCrafting ~= false end,
+        SetProfileValue("promptOnCrafting"),
+        "Offers a BREAK NOW prompt when batch-crafting tradeskill items with under 5 minutes left.")
 
     -- =========================================================================
     -- GROUP 2: TIMER PRESETS & DURATIONS
@@ -801,8 +833,8 @@ local function CreateMainPanel()
             w:ClearAllPoints()
             w:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
             w:SetScale(1)
-            w:SetFrameStrata("HIGH")
-            w:SetFrameLevel(100)
+            w:SetFrameStrata("LOW")
+            w:SetFrameLevel(10)
             w:Show()
             w:Raise()
         end
@@ -944,17 +976,26 @@ local function CreateMainPanel()
         ns.Print("Statistics reset: all completed, snoozed, and interrupted counters set to 0.")
     end)
 
+    MakePanelButton(page, "Reset to Defaults", col1_x, -710, COL_W, function()
+        local pname = ns.GetActiveProfileName and ns.GetActiveProfileName() or "Default"
+        if StaticPopup_Show then
+            StaticPopup_Show("EAGLEEYE20_CONFIRM_DEFAULTS", pname)
+        elseif ns.ResetProfileToDefaults then
+            ns.ResetProfileToDefaults()
+        end
+    end)
+
     -- =========================================================================
     -- GROUP 5: LIFETIME STATISTICS
     -- =========================================================================
-    MakeSectionHeader("LIFETIME STATISTICS", -722)
-    statsLabel:SetPoint("TOPLEFT", page, "TOPLEFT", col1_x, -748)
+    MakeSectionHeader("LIFETIME STATISTICS", -752)
+    statsLabel:SetPoint("TOPLEFT", page, "TOPLEFT", col1_x, -778)
     statsLabel:SetTextColor(0.0, 0.85, 0.65)
     table.insert(refs, UpdateStats)
 
     local verText = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    verText:SetPoint("TOPLEFT", page, "TOPLEFT", col1_x, -776)
-    verText:SetText(string.format("Eagle Eye 20/20/20 |cff00cc99v%s|r", ns.version or "0.20.0-alpha-tbc"))
+    verText:SetPoint("TOPLEFT", page, "TOPLEFT", col1_x, -804)
+    verText:SetText(string.format("Eagle Eye 20/20/20 |cff00cc99v%s|r", ns.version or "0.23.0-beta"))
     verText:SetTextColor(0.55, 0.60, 0.65)
 
     HookPanelLifecycle(panel)
@@ -1047,7 +1088,374 @@ local function CreateAudioPanel(parentCategory)
 
     local fixedFooter = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     fixedFooter:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -26, 6)
-    fixedFooter:SetText(string.format("EagleEye20 v%s", ns.version or "0.20.0-alpha"))
+    fixedFooter:SetText(string.format("EagleEye20 v%s", ns.version or "0.23.0-beta"))
+
+    HookPanelLifecycle(panel)
+    return RegisterPanel(panel, parentCategory)
+end
+
+local function OpenColorPicker(r, g, b, onChange, onCancel)
+    if not ColorPickerFrame then return end
+    local prevR, prevG, prevB = r or 1, g or 1, b or 1
+    if ColorPickerFrame.SetupColorPickerAndShow then
+        local info = {
+            r = prevR,
+            g = prevG,
+            b = prevB,
+            hasOpacity = false,
+            swatchFunc = function()
+                local nr, ng, nb = ColorPickerFrame:GetColorRGB()
+                if onChange then onChange(nr, ng, nb) end
+            end,
+            cancelFunc = function(prev)
+                if prev and prev.r then
+                    if onCancel then onCancel(prev.r, prev.g, prev.b) end
+                else
+                    if onCancel then onCancel(prevR, prevG, prevB) end
+                end
+            end,
+        }
+        ColorPickerFrame:SetupColorPickerAndShow(info)
+    else
+        ColorPickerFrame.hasOpacity = false
+        ColorPickerFrame.previousValues = { prevR, prevG, prevB }
+        ColorPickerFrame.func = function()
+            local nr, ng, nb = ColorPickerFrame:GetColorRGB()
+            if onChange then onChange(nr, ng, nb) end
+        end
+        ColorPickerFrame.cancelFunc = function(prev)
+            local cr, cg, cb = prevR, prevG, prevB
+            if type(prev) == "table" and prev[1] then
+                cr, cg, cb = prev[1], prev[2], prev[3]
+            end
+            if onCancel then onCancel(cr, cg, cb) end
+        end
+        ColorPickerFrame:SetColorRGB(prevR, prevG, prevB)
+        ColorPickerFrame:Show()
+    end
+end
+
+local function MakeColorSwatch(parent, refs, labelText, x, y, getter, setter, tooltip)
+    local btn = ns.NewFrame("Button", nil, parent)
+    btn:SetWidth(22)
+    btn:SetHeight(22)
+    btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    if btn.SetBackdrop then
+        pcall(btn.SetBackdrop, btn, {
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Buttons\\WHITE8X8",
+            edgeSize = 1,
+        })
+        pcall(btn.SetBackdropBorderColor, btn, 0.55, 0.58, 0.65, 1.0)
+    end
+    local swatch = btn:CreateTexture(nil, "ARTWORK")
+    swatch:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -2)
+    swatch:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 2)
+    btn.swatch = swatch
+
+    local lbl = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    lbl:SetPoint("LEFT", btn, "RIGHT", 8, 0)
+    lbl:SetText(labelText)
+
+    local function RefreshSwatch()
+        local c = getter() or { r = 1, g = 1, b = 1 }
+        SetSolidColor(swatch, c.r or 1, c.g or 1, c.b or 1, 1.0)
+    end
+
+    btn:SetScript("OnClick", function()
+        local c = getter() or { r = 1, g = 1, b = 1 }
+        OpenColorPicker(c.r, c.g, c.b,
+            function(nr, ng, nb)
+                setter(nr, ng, nb)
+                RefreshSwatch()
+            end,
+            function(cr, cg, cb)
+                setter(cr, cg, cb)
+                RefreshSwatch()
+            end)
+    end)
+    if tooltip then
+        AttachTip(btn, tooltip)
+    end
+
+    table.insert(refs, RefreshSwatch)
+    return btn
+end
+
+local function CreateAppearancePanel(parentCategory)
+    local panel, refs = CreatePage("EagleEye20AppearanceOptions", "Appearance & Themes")
+    local page = ScrollablePanel(panel, 460)
+
+    local title = page:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", page, "TOPLEFT", 16, -10)
+    title:SetText("Appearance & Themes")
+
+    local subtitle = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+    subtitle:SetText("Customize countdown state accent colors and floating widget styling.")
+    subtitle:SetTextColor(0.7, 0.7, 0.74)
+
+    local function ColorSetter(key)
+        return function(r, g, b)
+            if not ns.db then return end
+            ns.db.profile[key] = { r = r, g = g, b = b }
+            if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
+            ns.Fire("SettingsChanged")
+        end
+    end
+
+    local h1 = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    h1:SetPoint("TOPLEFT", page, "TOPLEFT", 16, -54)
+    h1:SetText("STATE ACCENT COLORS")
+    h1:SetTextColor(0.0, 0.85, 0.65)
+
+    MakeColorSwatch(page, refs, "Running / Resting Accent", 16, -80,
+        function() return Profile().colorRunning end,
+        ColorSetter("colorRunning"),
+        "Accent color for the countdown text, progress bar, and border while working or resting.")
+
+    MakeColorSwatch(page, refs, "Prepare / Warning Accent", 16, -112,
+        function() return Profile().colorPrepare end,
+        ColorSetter("colorPrepare"),
+        "Accent color during the pre-break warning window and flight/crafting prompts.")
+
+    MakeColorSwatch(page, refs, "Ready / Due Accent", 16, -144,
+        function() return Profile().colorReady end,
+        ColorSetter("colorReady"),
+        "Accent color and pulsing border when a break is due.")
+
+    local h2 = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    h2:SetPoint("TOPLEFT", page, "TOPLEFT", 300, -54)
+    h2:SetText("WIDGET BACKGROUND & BORDER")
+    h2:SetTextColor(0.0, 0.85, 0.65)
+
+    MakeColorSwatch(page, refs, "Widget Background Color", 300, -80,
+        function() return Profile().widgetBgColor end,
+        ColorSetter("widgetBgColor"),
+        "Background fill color of the floating countdown widget.")
+
+    MakeSlider(page, refs, "WidgetBgAlpha", "Widget background opacity", 300, -118, 0.20, 1.00, 0.05,
+        function(v) return string.format("Background opacity: %d%%", math.floor(v * 100 + 0.5)) end,
+        function() return Profile().widgetBgAlpha or 0.94 end,
+        SetProfileValue("widgetBgAlpha", function()
+            if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
+        end), 220)
+
+    MakeDropdown(page, refs, "WidgetBorderStyle", "Widget border style", 300, -172, 200,
+        BORDER_STYLE_ITEMS,
+        function() return Profile().widgetBorderStyle or "ACCENT" end,
+        function(v)
+            if not ns.db then return end
+            ns.db.profile.widgetBorderStyle = v
+            if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
+            ns.Fire("SettingsChanged")
+        end)
+
+    MakeColorSwatch(page, refs, "Custom Border Color", 300, -230,
+        function() return Profile().widgetBorderColor end,
+        ColorSetter("widgetBorderColor"),
+        "Used when Widget border style is set to Thin (1px) or Thick (2px).")
+
+    MakePanelButton(page, "Reset Theme Colors", 16, -200, 175, function()
+        if ns.ResetThemeColors then
+            ns.ResetThemeColors()
+            RefreshPanel(panel)
+            ns.Print("Theme colors and widget styling reset to defaults.")
+        end
+    end)
+
+    HookPanelLifecycle(panel)
+    return RegisterPanel(panel, parentCategory)
+end
+
+local function CreateWellnessPanel(parentCategory)
+    local panel, refs = CreatePage("EagleEye20WellnessOptions", "Wellness & Goals")
+    local page = ScrollablePanel(panel, 480)
+
+    local title = page:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", page, "TOPLEFT", 16, -10)
+    title:SetText("Wellness & Goals")
+
+    local subtitle = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+    subtitle:SetText("Post-break micro-exercises, hourly hydration reminders, and compliance targets.")
+    subtitle:SetTextColor(0.7, 0.7, 0.74)
+
+    -- Column 1: Micro-Exercises & Hydration
+    MakeCheckbox(page, refs, "PostBreakExercise", "Show post-break micro-exercise tip", 16, -56,
+        function() return Profile().postBreakExercise end,
+        SetProfileValue("postBreakExercise"),
+        "Displays a brief posture/stretch reminder after completing an eye break (keeps the 20s eye rest pure).")
+
+    MakePanelButton(page, "Preview Exercise Tip", 16, -88, 175, function()
+        ns.Fire("ShowPostBreakExercise", true)
+    end)
+
+    MakeCheckbox(page, refs, "HydrationEnabled", "Enable hourly hydration & posture check", 16, -134,
+        function() return Profile().hydrationEnabled end,
+        function(v)
+            if not ns.db then return end
+            ns.db.profile.hydrationEnabled = v and true or false
+            ns.hydrationRemaining = (ns.db.profile.hydrationIntervalMinutes or 60) * 60
+            ns.Fire("SettingsChanged")
+        end,
+        "Independent reminder prompting you to drink water, stand up, and reset your posture.")
+
+    MakeSlider(page, refs, "HydrationInterval", "Hydration interval", 16, -168, 15, 120, 5,
+        function(v) return string.format("Hydration interval: %d min", v) end,
+        function() return Profile().hydrationIntervalMinutes or 60 end,
+        function(v)
+            if not ns.db then return end
+            ns.db.profile.hydrationIntervalMinutes = math.floor(v)
+            ns.hydrationRemaining = math.floor(v) * 60
+            ns.Fire("SettingsChanged")
+        end, 220)
+
+    MakePanelButton(page, "Test Hydration Alert", 16, -220, 175, function()
+        if ns.TestHydration then ns.TestHydration() end
+    end)
+
+    -- Column 2: Compliance Target, Streaks & Milestones
+    MakeSlider(page, refs, "ComplianceTarget", "Compliance goal", 300, -56, 50, 100, 5,
+        function(v) return string.format("Compliance target: %d%%", v) end,
+        function() return Profile().complianceTarget or 90 end,
+        SetProfileValue("complianceTarget"), 220)
+
+    local streakSummary = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    streakSummary:SetPoint("TOPLEFT", page, "TOPLEFT", 300, -118)
+    streakSummary:SetWidth(260)
+    streakSummary:SetJustifyH("LEFT")
+    streakSummary:SetTextColor(0.75, 0.88, 0.82)
+
+    local achSummary = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    achSummary:SetPoint("TOPLEFT", page, "TOPLEFT", 300, -168)
+    achSummary:SetWidth(260)
+    achSummary:SetJustifyH("LEFT")
+    achSummary:SetTextColor(0.85, 0.85, 0.90)
+
+    table.insert(refs, function()
+        local st = ns.db and ns.db.streaks or {}
+        local comp = ns.Compliance and ns.Compliance() or 100
+        local target = ns.GetComplianceTarget and ns.GetComplianceTarget() or 90
+        streakSummary:SetText(string.format(
+            "Current Compliance: %d%% (Goal: %d%%)\nDaily Streak: %d day(s)  |  Best: %d\nWeekly Breaks: %d",
+            comp, target, st.dailyStreak or 0, st.bestDailyStreak or 0, st.weeklyBreaks or 0
+        ))
+        local u, t = ns.GetUnlockedAchievementCount and ns.GetUnlockedAchievementCount() or 0, #(ns.ACHIEVEMENTS or {})
+        local lines = { string.format("|cffffd100Milestones (%d/%d):|r", u, t) }
+        local ach = ns.db and ns.db.achievements or {}
+        for _, def in ipairs(ns.ACHIEVEMENTS or {}) do
+            if ach[def.id] then
+                table.insert(lines, "|cff00cc99[x]|r " .. def.name)
+            else
+                table.insert(lines, "|cff666670[ ]|r " .. def.name .. " - " .. def.desc)
+            end
+        end
+        achSummary:SetText(table.concat(lines, "\n"))
+    end)
+
+    HookPanelLifecycle(panel)
+    return RegisterPanel(panel, parentCategory)
+end
+
+local function CreateProfilesPanel(parentCategory)
+    local panel, refs = CreatePage("EagleEye20ProfilesOptions", "Profiles")
+    local page = ScrollablePanel(panel, 460)
+
+    local title = page:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", page, "TOPLEFT", 16, -10)
+    title:SetText("Per-Character & Activity Profiles")
+
+    local subtitle = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+    subtitle:SetText("Switch between activity profiles (Default, Raiding, Leveling, Crafting) or create custom ones.")
+    subtitle:SetTextColor(0.7, 0.7, 0.74)
+
+    local charLabel = page:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    charLabel:SetPoint("TOPLEFT", page, "TOPLEFT", 16, -54)
+    charLabel:SetTextColor(0.0, 0.85, 0.65)
+
+    local profileButtons = {}
+    local listAnchorY = -88
+
+    local function RebuildProfileList()
+        charLabel:SetText("Character: " .. (ns.GetCharacterKey and ns.GetCharacterKey() or "Unknown") ..
+            "   |   Active Profile: " .. (ns.GetActiveProfileName and ns.GetActiveProfileName() or "Default"))
+        for _, b in ipairs(profileButtons) do
+            b:Hide()
+        end
+        local names = ns.GetProfileNames and ns.GetProfileNames() or { "Default" }
+        local active = ns.GetActiveProfileName and ns.GetActiveProfileName() or "Default"
+        for i, pname in ipairs(names) do
+            local btn = profileButtons[i]
+            if not btn then
+                btn = MakePanelButton(page, pname, 16, listAnchorY - (i - 1) * 30, 180, function() end)
+                profileButtons[i] = btn
+            end
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT", page, "TOPLEFT", 16, listAnchorY - (i - 1) * 30)
+            btn:SetText((pname == active) and ("> " .. pname .. " (Active)") or pname)
+            btn:SetScript("OnClick", function()
+                if ns.SwitchProfile then
+                    ns.SwitchProfile(pname)
+                    RebuildProfileList()
+                end
+            end)
+            btn:Show()
+        end
+    end
+    table.insert(refs, RebuildProfileList)
+
+    -- Column 2: Create / Delete / Reset
+    local newLabel = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    newLabel:SetPoint("TOPLEFT", page, "TOPLEFT", 240, -86)
+    newLabel:SetText("New profile name (copies current settings):")
+
+    local newBox = Make("EditBox", "EagleEye20NewProfileBox", page, "InputBoxTemplate")
+    newBox:SetWidth(200)
+    newBox:SetHeight(24)
+    newBox:SetAutoFocus(false)
+    newBox:SetPoint("TOPLEFT", page, "TOPLEFT", 244, -106)
+    newBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    newBox:SetScript("OnEnterPressed", function(self)
+        local name = self:GetText()
+        if ns.CreateProfile and ns.CreateProfile(name, true) then
+            self:SetText("")
+            self:ClearFocus()
+            RebuildProfileList()
+        end
+    end)
+
+    MakePanelButton(page, "Create Profile", 240, -138, 175, function()
+        local name = newBox:GetText()
+        if ns.CreateProfile and ns.CreateProfile(name, true) then
+            newBox:SetText("")
+            newBox:ClearFocus()
+            RebuildProfileList()
+        end
+    end)
+
+    MakePanelButton(page, "Delete Active Profile", 240, -172, 175, function()
+        local active = ns.GetActiveProfileName and ns.GetActiveProfileName() or "Default"
+        if ns.DeleteProfile and ns.DeleteProfile(active) then
+            RebuildProfileList()
+        end
+    end)
+
+    MakePanelButton(page, "Reset Active to Defaults", 240, -214, 175, function()
+        local active = ns.GetActiveProfileName and ns.GetActiveProfileName() or "Default"
+        if StaticPopup_Show then
+            StaticPopup_Show("EAGLEEYE20_CONFIRM_DEFAULTS", active)
+        elseif ns.ResetProfileToDefaults then
+            ns.ResetProfileToDefaults()
+        end
+    end)
+
+    local tip = page:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    tip:SetPoint("TOPLEFT", page, "TOPLEFT", 240, -252)
+    tip:SetWidth(280)
+    tip:SetJustifyH("LEFT")
+    tip:SetText("Slash shortcut: /ee20 profile Raiding  (or /ee20 profile list)")
 
     HookPanelLifecycle(panel)
     return RegisterPanel(panel, parentCategory)
@@ -1079,5 +1487,8 @@ end
 ns.RegisterInit(function()
     local mainCategory = CreateMainPanel()
     CreateAudioPanel(mainCategory)
+    CreateAppearancePanel(mainCategory)
+    CreateWellnessPanel(mainCategory)
+    CreateProfilesPanel(mainCategory)
     ns.ConfigCategory = mainCategory
 end)

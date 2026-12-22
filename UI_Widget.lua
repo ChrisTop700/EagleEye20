@@ -12,7 +12,7 @@ local pauseBtn, resetBtn, logBtn, lockBtn
 local safeBtn, snooze1Btn, snooze2Btn
 local panelElements = {}
 
-local abIcon, abCooldown, abHighlight, abPushed, abCountText, abBadgeText
+local abIcon, abCooldown, abTop, abHighlight, abPushed, abCountText, abBadgeText
 local abElements = {}
 local isDragging = false
 local lastCdState, lastCdTotal, lastCdStart, lastCdExpectedEnd
@@ -20,6 +20,7 @@ local lastCdState, lastCdTotal, lastCdStart, lastCdExpectedEnd
 local tip
 
 local taxiPrompt = false
+local craftPrompt = false
 local pulse = 0
 
 local function SetSolidColor(tex, r, g, b, a)
@@ -140,7 +141,7 @@ local function GetWidgetTipText()
     if IsActionButtonStyle() then
         local state = ns.state or ns.RUNNING
         local rem = (state == ns.RESTING) and (ns.restTimer or 0) or (ns.timeRemaining or 0)
-        local actionLabel = (state == ns.READY_WAITING or state == ns.PREPARE or taxiPrompt) and "Safe Now" or (state == ns.PAUSED and "Resume" or "Pause")
+        local actionLabel = (state == ns.READY_WAITING or state == ns.PREPARE or taxiPrompt or craftPrompt) and "Safe Now" or (state == ns.PAUSED and "Resume" or "Pause")
         return string.format(
             "Eagle Eye 20/20/20 (%s | %s)\nLClick: %s | Shift+LClick: Snooze | Ctrl+RClick: Reset\nRClick: Options | Shift+RClick: %s | Drag: Move",
             ns.FormatTime and ns.FormatTime(rem) or "00:00",
@@ -209,13 +210,43 @@ end
 
 local function SetWidgetBorderColor(r, g, b, a)
     if not f then return end
+    local p = ns.db and ns.db.profile
+    local style = (p and p.widgetBorderStyle) or "ACCENT"
+    if style == "NONE" then
+        if f.SetBackdropBorderColor then pcall(f.SetBackdropBorderColor, f, 0, 0, 0, 0) end
+        if f.borders then
+            for _, line in ipairs(f.borders) do line:Hide() end
+        end
+        return
+    end
+    local thick = (style == "THIN") and 1 or 2
     if f.SetBackdropBorderColor then
         pcall(f.SetBackdropBorderColor, f, r, g, b, a or 1)
     end
     if f.borders then
-        for _, line in ipairs(f.borders) do
+        for i, line in ipairs(f.borders) do
+            line:Show()
+            if i <= 2 then
+                line:SetHeight(thick)
+            else
+                line:SetWidth(thick)
+            end
             SetSolidColor(line, r, g, b, a or 1)
         end
+    end
+end
+
+local function ApplyWidgetBackground()
+    if not f or not ns.db then return end
+    local p = ns.db.profile
+    local bgc = type(p.widgetBgColor) == "table" and p.widgetBgColor or { r = 0.06, g = 0.08, b = 0.12 }
+    local alpha = tonumber(p.widgetBgAlpha)
+    if alpha == nil then alpha = 0.94 end
+    if f.SetBackdropColor then
+        pcall(f.SetBackdropColor, f, bgc.r or 0.06, bgc.g or 0.08, bgc.b or 0.12, alpha)
+    end
+    if f.bg then
+        SetSolidColor(f.bg, bgc.r or 0.06, bgc.g or 0.08, bgc.b or 0.12, alpha)
     end
 end
 
@@ -228,8 +259,8 @@ local function CreateWidget()
 
     f:SetWidth(WIDTH)
     f:SetHeight(HEIGHT)
-    f:SetFrameStrata("HIGH")
-    f:SetFrameLevel(100)
+    f:SetFrameStrata("LOW")
+    f:SetFrameLevel(10)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
@@ -410,8 +441,9 @@ local function CreateWidget()
     combatText:Hide()
 
     safeBtn = MakeButton(f, "SAFE NOW", 68, 18, "Confirm you are safe and start the break", function()
-        if ns.ConfirmSafe(taxiPrompt) then
+        if ns.ConfirmSafe(taxiPrompt or craftPrompt) then
             taxiPrompt = false
+            craftPrompt = false
         end
     end)
     safeBtn:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 5, 6)
@@ -447,52 +479,62 @@ local function CreateWidget()
     abCooldown:SetAllPoints(abIcon)
     if abCooldown.SetDrawEdge then pcall(abCooldown.SetDrawEdge, abCooldown, false) end
     if abCooldown.SetHideCountdownNumbers then pcall(abCooldown.SetHideCountdownNumbers, abCooldown, true) end
-    if abCooldown.SetSwipeColor then pcall(abCooldown.SetSwipeColor, abCooldown, 0, 0, 0, 0.55) end
+    if abCooldown.SetSwipeColor then pcall(abCooldown.SetSwipeColor, abCooldown, 0, 0, 0, 0.35) end
     abCooldown:Hide()
 
-    abHighlight = f:CreateTexture(nil, "OVERLAY")
+    -- Child frame above the Cooldown swipe so countdown text and badges
+    -- always render on top of the radial sweep and stay legible.
+    abTop = CreateFrame("Frame", nil, f)
+    abTop:SetAllPoints(f)
+    abTop:EnableMouse(false)
+    abTop:Hide()
+
+    abHighlight = abTop:CreateTexture(nil, "OVERLAY")
     abHighlight:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
     abHighlight:SetBlendMode("ADD")
     abHighlight:SetAllPoints(abIcon)
     abHighlight:Hide()
 
-    abPushed = f:CreateTexture(nil, "OVERLAY")
+    abPushed = abTop:CreateTexture(nil, "OVERLAY")
     abPushed:SetTexture("Interface\\Buttons\\UI-Quickslot-Depress")
     abPushed:SetAllPoints(abIcon)
     abPushed:Hide()
 
-    abCountText = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    abCountText:SetPoint("CENTER", f, "CENTER", 0, 0)
+    abCountText = abTop:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    abCountText:SetPoint("CENTER", abTop, "CENTER", 0, 0)
     abCountText:SetText("20:00")
     ApplyFont(abCountText, 11)
     abCountText:Hide()
 
-    abBadgeText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    abBadgeText:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
+    abBadgeText = abTop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    abBadgeText:SetPoint("TOPRIGHT", abTop, "TOPRIGHT", -2, -2)
     abBadgeText:SetText("")
     ApplyFont(abBadgeText, 8)
     abBadgeText:Hide()
 
-    abElements = { abIcon, abCooldown, abCountText, abBadgeText }
+    abElements = { abIcon, abCooldown, abTop, abCountText, abBadgeText }
 
     f:SetScript("OnUpdate", function(_, elapsed)
         if not ns.db then return end
+        local p = ns.db.profile
         local state = ns.state or ns.RUNNING
         if state == ns.READY_WAITING then
             pulse = pulse + elapsed
-            local color = ns.COLORS[ns.READY_WAITING]
+            local color = ns.GetStateColor(ns.READY_WAITING)
             local alpha = 0.45 + 0.55 * math.abs(math.sin(pulse * 3))
             SetWidgetBorderColor(color.r, color.g, color.b, alpha)
         else
             pulse = 0
-            if IsActionButtonStyle() then
-                local color = ns.COLORS[state] or ns.COLORS[ns.RUNNING]
-                if taxiPrompt and state == ns.RUNNING then
-                    color = ns.COLORS[ns.PREPARE]
+            local style = (p and p.widgetBorderStyle) or "ACCENT"
+            if IsActionButtonStyle() or style == "ACCENT" then
+                local color = ns.GetStateColor(state)
+                if (taxiPrompt or craftPrompt) and state == ns.RUNNING then
+                    color = ns.GetStateColor(ns.PREPARE)
                 end
                 SetWidgetBorderColor(color.r, color.g, color.b, 0.95)
             else
-                SetWidgetBorderColor(0.00, 0.80, 0.60, 1.0)
+                local bc = type(p.widgetBorderColor) == "table" and p.widgetBorderColor or { r = 0.00, g = 0.80, b = 0.60 }
+                SetWidgetBorderColor(bc.r or 0.00, bc.g or 0.80, bc.b or 0.60, 1.0)
             end
         end
     end)
@@ -548,8 +590,9 @@ local function ApplyLayout()
     f:ClearAllPoints()
     f:SetPoint(p.widgetPoint or "CENTER", UIParent, p.widgetRelPoint or "CENTER", p.widgetX or 0, p.widgetY or 0)
     f:SetScale(p.widgetScale or 1)
-    f:SetFrameStrata("HIGH")
-    f:SetFrameLevel(100)
+    f:SetFrameStrata("LOW")
+    f:SetFrameLevel(10)
+    ApplyWidgetBackground()
 
     if IsActionButtonStyle() then
         f:SetWidth(AB_SIZE)
@@ -558,7 +601,16 @@ local function ApplyLayout()
             if el then el:Hide() end
         end
         if abIcon then abIcon:Show() end
-        if abCooldown then abCooldown:Show() end
+        if abCooldown then
+            abCooldown:SetFrameStrata("LOW")
+            abCooldown:SetFrameLevel(11)
+            abCooldown:Show()
+        end
+        if abTop then
+            abTop:SetFrameStrata("LOW")
+            abTop:SetFrameLevel(13)
+            abTop:Show()
+        end
         if abCountText then
             ApplyFont(abCountText, 11)
             abCountText:Show()
@@ -605,7 +657,7 @@ local function Update()
     end
 
     local state = ns.state or ns.RUNNING
-    local color = ns.COLORS[state] or ns.COLORS.PAUSED
+    local color = ns.GetStateColor(state)
     local combat = ns.InCombat and ns.InCombat() or false
 
     local remaining = ns.timeRemaining or 0
@@ -634,19 +686,23 @@ local function Update()
             if state == ns.READY_WAITING then
                 abCountText:SetText(safe and "SAFE" or "WAIT")
                 if safe then
-                    abCountText:SetTextColor(1.0, 0.35, 0.35)
+                    local rc = ns.GetStateColor(ns.READY_WAITING)
+                    abCountText:SetTextColor(rc.r, rc.g, rc.b)
                 else
-                    abCountText:SetTextColor(0.95, 0.65, 0.25)
+                    local pc = ns.GetStateColor(ns.PREPARE)
+                    abCountText:SetTextColor(pc.r, pc.g, pc.b)
                 end
             elseif state == ns.RESTING then
+                local sc = ns.GetStateColor(ns.RESTING)
                 abCountText:SetText(tostring(math.max(0, math.ceil(remaining))) .. "s")
-                abCountText:SetTextColor(0.10, 0.95, 0.70)
+                abCountText:SetTextColor(sc.r, sc.g, sc.b)
             elseif state == ns.PAUSED then
-                abCountText:SetText("II")
-                abCountText:SetTextColor(0.75, 0.75, 0.80)
+                abCountText:SetText("PAUSE")
+                abCountText:SetTextColor(0.85, 0.85, 0.90)
             elseif state == ns.PREPARE then
+                local pc = ns.GetStateColor(ns.PREPARE)
                 abCountText:SetText(ns.FormatTime(remaining))
-                abCountText:SetTextColor(1.0, 0.75, 0.15)
+                abCountText:SetTextColor(pc.r, pc.g, pc.b)
             else
                 abCountText:SetText(ns.FormatTime(remaining))
                 abCountText:SetTextColor(0.95, 0.98, 1.0)
@@ -655,8 +711,14 @@ local function Update()
 
         if abBadgeText then
             if taxiPrompt and state == ns.RUNNING then
+                local pc = ns.GetStateColor(ns.PREPARE)
                 abBadgeText:SetText("FLY")
-                abBadgeText:SetTextColor(0.95, 0.65, 0.10)
+                abBadgeText:SetTextColor(pc.r, pc.g, pc.b)
+                abBadgeText:Show()
+            elseif craftPrompt and state == ns.RUNNING then
+                local pc = ns.GetStateColor(ns.PREPARE)
+                abBadgeText:SetText("CRFT")
+                abBadgeText:SetTextColor(pc.r, pc.g, pc.b)
                 abBadgeText:Show()
             else
                 abBadgeText:Hide()
@@ -694,7 +756,7 @@ local function Update()
         end
     end
 
-    local showSafe = (state == ns.PREPARE or state == ns.READY_WAITING or (taxiPrompt and state == ns.RUNNING))
+    local showSafe = (state == ns.PREPARE or state == ns.READY_WAITING or ((taxiPrompt or craftPrompt) and state == ns.RUNNING))
     local showSnooze = (state == ns.PREPARE or state == ns.READY_WAITING)
     local contextBlocked = (state == ns.READY_WAITING or state == ns.PREPARE) and not safe
 
@@ -704,7 +766,7 @@ local function Update()
     end
 
     if safeBtn and safeBtn.label then
-        if taxiPrompt and state == ns.RUNNING then
+        if (taxiPrompt or craftPrompt) and state == ns.RUNNING then
             safeBtn.label:SetText("BREAK NOW")
         else
             safeBtn.label:SetText("SAFE NOW")
@@ -740,8 +802,13 @@ local function Update()
 
     if headerText then
         if taxiPrompt then
+            local pc = ns.GetStateColor(ns.PREPARE)
             headerText:SetText("TAKE BREAK NOW?")
-            headerText:SetTextColor(0.95, 0.65, 0.1, 1)
+            headerText:SetTextColor(pc.r, pc.g, pc.b, 1)
+        elseif craftPrompt then
+            local pc = ns.GetStateColor(ns.PREPARE)
+            headerText:SetText("CRAFTING - BREAK?")
+            headerText:SetTextColor(pc.r, pc.g, pc.b, 1)
         else
             headerText:SetText("EAGLE EYE")
             headerText:SetTextColor(0.85, 0.85, 0.90, 0.95)
@@ -778,6 +845,14 @@ ns.RegisterInit(function()
     end)
     ns.On("TaxiEnd", function()
         taxiPrompt = false
+        Update()
+    end)
+    ns.On("CraftPrompt", function()
+        craftPrompt = true
+        Update()
+    end)
+    ns.On("CraftEnd", function()
+        craftPrompt = false
         Update()
     end)
 end)

@@ -96,8 +96,16 @@ end
 
 local function ShowTooltip(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:AddLine("Eagle Eye 20/20/20 |cff888888v" .. (ns.version or "0.20.0-alpha") .. "|r", 0, 0.8, 0.6)
+    GameTooltip:AddLine("Eagle Eye 20/20/20 |cff888888v" .. (ns.version or "0.23.0-beta") .. "|r", 0, 0.8, 0.6)
     GameTooltip:AddLine(StatusLine(), 0.9, 0.9, 0.92)
+    if ns.db then
+        local st = ns.db.streaks or {}
+        local comp = ns.Compliance and ns.Compliance() or 100
+        local target = ns.GetComplianceTarget and ns.GetComplianceTarget() or 90
+        local pname = ns.GetActiveProfileName and ns.GetActiveProfileName() or "Default"
+        GameTooltip:AddLine(string.format("Profile: %s  |  Streak: %dd  |  Compliance: %d%% (Goal %d%%)",
+            pname, st.dailyStreak or 0, comp, target), 0.72, 0.84, 0.80)
+    end
     GameTooltip:AddLine("Left-click: options", 0.65, 0.65, 0.7)
     GameTooltip:AddLine("Right-click: pause / resume", 0.65, 0.65, 0.7)
     GameTooltip:AddLine("Drag: move around the minimap", 0.65, 0.65, 0.7)
@@ -212,7 +220,7 @@ end
 function EagleEye20_OnAddonCompartmentEnter(_, frame)
     if not frame then return end
     GameTooltip:SetOwner(frame, "ANCHOR_LEFT")
-    GameTooltip:AddLine("Eagle Eye 20/20/20 |cff888888v" .. (ns.version or "0.20.0-alpha") .. "|r", 0, 0.8, 0.6)
+    GameTooltip:AddLine("Eagle Eye 20/20/20 |cff888888v" .. (ns.version or "0.23.0-beta") .. "|r", 0, 0.8, 0.6)
     GameTooltip:AddLine(StatusLine(), 0.9, 0.9, 0.92)
     GameTooltip:Show()
 end

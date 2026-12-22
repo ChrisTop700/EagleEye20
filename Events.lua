@@ -7,6 +7,10 @@ local afkSince = nil
 local afkPaused = false
 local afkResetDone = false
 local taxiPrompted = false
+local craftPrompted = false
+local craftStreak = 0
+local lastCraftTime = 0
+local lastCraftStopTime = 0
 
 local function Announce(msg, requireEndFlag)
     if not ns.db then return end
@@ -16,13 +20,14 @@ local function Announce(msg, requireEndFlag)
     local text = ns.FormatMessage(msg)
     if not text or text == "" then return end
 
+    local sendChat = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     if ns.InRaid() then
-        if p.announceRaid then
-            SendChatMessage(text, "RAID")
+        if p.announceRaid and sendChat then
+            sendChat(text, "RAID")
         end
     elseif ns.InGroup() then
-        if p.announceParty then
-            SendChatMessage(text, "PARTY")
+        if p.announceParty and sendChat then
+            sendChat(text, "PARTY")
         end
     else
         -- Solo: print message to player's chat frame if enabled
@@ -95,6 +100,61 @@ local function CheckTaxi()
     end
 end
 
+local function ClearCraftPrompt()
+    if craftPrompted then
+        craftPrompted = false
+        ns.craftPrompt = false
+        ns.Fire("CraftEnd")
+    end
+end
+
+local function HandleSpellcastStart(unit)
+    if unit ~= "player" or not ns.db then return end
+    local p = ns.db.profile
+    if not (p.promptOnCrafting ~= false and p.enabled) then return end
+    if not UnitCastingInfo then return end
+
+    local _, _, _, startMs, endMs, isTradeskill = UnitCastingInfo("player")
+    if not isTradeskill then
+        craftStreak = 0
+        ClearCraftPrompt()
+        return
+    end
+
+    local now = GetTime()
+    if (now - lastCraftTime) <= 10 then
+        craftStreak = craftStreak + 1
+    else
+        craftStreak = 1
+    end
+    lastCraftTime = now
+    lastCraftStopTime = 0
+
+    local repeatCount = 1
+    if GetTradeskillRepeatCount then
+        local ok, cnt = pcall(GetTradeskillRepeatCount)
+        if ok and type(cnt) == "number" and cnt > repeatCount then
+            repeatCount = cnt
+        end
+    end
+    local castSec = (startMs and endMs and endMs > startMs) and ((endMs - startMs) / 1000) or 0
+    local isBatch = (repeatCount >= 2) or (craftStreak >= 2) or (castSec >= 4)
+
+    if isBatch and not craftPrompted and ns.state == ns.RUNNING and ns.timeRemaining < 300 then
+        craftPrompted = true
+        ns.craftPrompt = true
+        ns.Log("CRAFT_PROMPT", "Batch crafting detected with under 5 minutes remaining")
+        ns.Fire("CraftPrompt")
+    end
+end
+
+local function HandleSpellcastEnd(unit)
+    if unit ~= "player" then return end
+    if craftPrompted then
+        lastCraftStopTime = GetTime()
+    end
+end
+
 ns.SafeRegister(frame, "PLAYER_REGEN_DISABLED")
 ns.SafeRegister(frame, "PLAYER_REGEN_ENABLED")
 ns.SafeRegister(frame, "PLAYER_ENTERING_WORLD")
@@ -112,6 +172,12 @@ ns.SafeRegister(frame, "UNIT_EXITED_VEHICLE")
 ns.SafeRegister(frame, "CINEMATIC_START")
 ns.SafeRegister(frame, "CINEMATIC_STOP")
 
+-- Smart MMO Context: Tradeskill / Batch Crafting Sync
+ns.SafeRegister(frame, "UNIT_SPELLCAST_START")
+ns.SafeRegister(frame, "UNIT_SPELLCAST_STOP")
+ns.SafeRegister(frame, "UNIT_SPELLCAST_INTERRUPTED")
+ns.SafeRegister(frame, "UNIT_SPELLCAST_SUCCEEDED")
+
 -- Taint diagnostics: ADDON_ACTION_BLOCKED is the event behind the
 -- "has been blocked from an action only available to the Blizzard UI"
 -- popup. Echoing it to chat the instant it fires shows which protected
@@ -119,7 +185,7 @@ ns.SafeRegister(frame, "CINEMATIC_STOP")
 ns.SafeRegister(frame, "ADDON_ACTION_BLOCKED")
 ns.SafeRegister(frame, "ADDON_ACTION_FORBIDDEN")
 
-frame:SetScript("OnEvent", function(_, event, arg1)
+frame:SetScript("OnEvent", function(_, event, arg1, arg2)
     if event == "PLAYER_REGEN_DISABLED" then
         ns.Fire("CombatStart")
         if ns.state == ns.RESTING then
@@ -167,6 +233,10 @@ frame:SetScript("OnEvent", function(_, event, arg1)
             ns.Log("TAINT_BLOCKED", tostring(arg2))
             if ns.TaintBlockRecord then ns.TaintBlockRecord(arg2) end
         end
+    elseif event == "UNIT_SPELLCAST_START" then
+        HandleSpellcastStart(arg1)
+    elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_SUCCEEDED" then
+        HandleSpellcastEnd(arg1)
     elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_LOGIN" then
         SyncAFK()
         CheckTaxi()
@@ -196,5 +266,14 @@ frame:SetScript("OnUpdate", function(_, elapsed)
 
     if taxiPrompted or (UnitOnTaxi and UnitOnTaxi("player") and ns.state == ns.RUNNING) then
         CheckTaxi()
+    end
+
+    if craftPrompted and lastCraftStopTime > 0 and (GetTime() - lastCraftStopTime) >= 2.5 then
+        local casting = UnitCastingInfo and UnitCastingInfo("player")
+        if not casting then
+            lastCraftStopTime = 0
+            craftStreak = 0
+            ClearCraftPrompt()
+        end
     end
 end)

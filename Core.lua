@@ -121,6 +121,34 @@ ns.COLORS = {
     [ns.PAUSED] = { r = 0.55, g = 0.55, b = 0.60 },
 }
 
+function ns.GetStateColor(state)
+    local p = ns.db and ns.db.profile
+    if p then
+        if (state == ns.RUNNING or state == ns.RESTING) and type(p.colorRunning) == "table" then
+            return p.colorRunning
+        elseif state == ns.PREPARE and type(p.colorPrepare) == "table" then
+            return p.colorPrepare
+        elseif state == ns.READY_WAITING and type(p.colorReady) == "table" then
+            return p.colorReady
+        end
+    end
+    return ns.COLORS[state] or ns.COLORS[ns.PAUSED]
+end
+
+ns.ACHIEVEMENTS = {
+    { id = "first_focus",     name = "First Focus",      desc = "Complete your first eye break.",                    check = function(s) return (s.completed or 0) >= 1 end },
+    { id = "sharp_vision",    name = "Sharp Vision",     desc = "Complete 10 eye breaks.",                           check = function(s) return (s.completed or 0) >= 10 end },
+    { id = "eagle_scout",     name = "Eagle Scout",      desc = "Complete 50 eye breaks.",                           check = function(s) return (s.completed or 0) >= 50 end },
+    { id = "hawk_eye",        name = "Hawk Eye",         desc = "Complete 100 eye breaks.",                          check = function(s) return (s.completed or 0) >= 100 end },
+    { id = "daily_habit",     name = "Daily Habit",      desc = "Reach a 3-day break streak.",                       check = function(_, st) return (st.bestDailyStreak or 0) >= 3 end },
+    { id = "iron_discipline", name = "Iron Discipline",  desc = "Reach a 7-day break streak.",                       check = function(_, st) return (st.bestDailyStreak or 0) >= 7 end },
+    { id = "raid_medic",      name = "Raid Medic",       desc = "Survive 5 combat interruptions and keep going.",    check = function(s) return (s.combatInterrupted or 0) >= 5 and (s.completed or 0) >= 5 end },
+    { id = "target_met",      name = "Marathon Gamer",   desc = "Hit your compliance target with 10+ total breaks.", check = function(s, _, p)
+        local total = (s.completed or 0) + (s.snoozed or 0) + (s.combatInterrupted or 0) + (s.manualAborted or 0)
+        return total >= 10 and ns.Compliance(s) >= ((p and p.complianceTarget) or 90)
+    end },
+}
+
 ns.PRESETS = {
     ["20/20/20"] = { work = 1200, rest = 20, distance = 20 },
     ["30/30/20"] = { work = 1800, rest = 20, distance = 30 },
@@ -176,9 +204,25 @@ local defaults = {
         holdOnDeath = true,
         holdOnVehicle = true,
         autoResetOnAFK = true,
-    absenceResetSeconds = 300,
+        absenceResetSeconds = 300,
         promptOnTaxi = true,
+        promptOnCrafting = true,
         autoStartInInn = false,
+
+        -- Wellness & Gamification
+        postBreakExercise = false,
+        hydrationEnabled = false,
+        hydrationIntervalMinutes = 60,
+        complianceTarget = 90,
+
+        -- Appearance & Theme Colors
+        colorRunning = { r = 0.00, g = 0.80, b = 0.60 },
+        colorPrepare = { r = 0.95, g = 0.65, b = 0.10 },
+        colorReady = { r = 0.90, g = 0.25, b = 0.25 },
+        widgetBgColor = { r = 0.06, g = 0.08, b = 0.12 },
+        widgetBgAlpha = 0.94,
+        widgetBorderColor = { r = 0.00, g = 0.80, b = 0.60 },
+        widgetBorderStyle = "ACCENT",
 
         widgetPoint = "CENTER",
         widgetRelPoint = "CENTER",
@@ -215,7 +259,36 @@ local defaults = {
         combatInterrupted = 0,
         manualAborted = 0,
     },
+    streaks = {
+        dailyStreak = 0,
+        bestDailyStreak = 0,
+        lastBreakDate = nil,
+        weekKey = nil,
+        weeklyBreaks = 0,
+        weeklyStreak = 0,
+        bestWeeklyStreak = 0,
+    },
+    achievements = {},
     logs = {},
+}
+
+local PROFILE_PRESET_TEMPLATES = {
+    ["Raiding"] = {
+        preset = "60/60/20",
+        announceParty = false,
+        announceRaid = false,
+        soundReadyRepeat = 60,
+    },
+    ["Leveling"] = {
+        preset = "20/20/20",
+        promptOnTaxi = true,
+        autoStartInInn = true,
+    },
+    ["Crafting"] = {
+        preset = "20/20/20",
+        promptOnCrafting = true,
+        autoStartInInn = true,
+    },
 }
 
 local listeners = {}
@@ -253,12 +326,181 @@ function ns.Print(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cff00cc99[EagleEye20]|r " .. tostring(msg))
 end
 
+local function deepCopy(src)
+    if type(src) ~= "table" then return src end
+    local copy = {}
+    for k, v in pairs(src) do
+        copy[k] = deepCopy(v)
+    end
+    return copy
+end
+
 local function fillDefaults(tbl, src)
     for k, v in pairs(src) do
         if tbl[k] == nil then
-            tbl[k] = v
+            tbl[k] = deepCopy(v)
+        elseif type(v) == "table" and type(tbl[k]) == "table" then
+            fillDefaults(tbl[k], v)
         end
     end
+end
+
+function ns.GetCharacterKey()
+    local name = (UnitName and UnitName("player")) or "Unknown"
+    local realm = (GetNormalizedRealmName and GetNormalizedRealmName())
+        or (GetRealmName and GetRealmName())
+        or "Unknown"
+    if realm == "" then realm = "Unknown" end
+    return name .. "-" .. realm
+end
+
+function ns.GetActiveProfileName()
+    if not ns.db then return "Default" end
+    local charKey = ns.GetCharacterKey()
+    local name = ns.db.charProfiles and ns.db.charProfiles[charKey]
+    if name and ns.db.profiles and ns.db.profiles[name] then
+        return name
+    end
+    return "Default"
+end
+
+function ns.GetProfileNames()
+    local names = {}
+    if ns.db and ns.db.profiles then
+        for k in pairs(ns.db.profiles) do
+            table.insert(names, k)
+        end
+    end
+    table.sort(names, function(a, b)
+        if a == "Default" then return true end
+        if b == "Default" then return false end
+        return a < b
+    end)
+    return names
+end
+
+function ns.SwitchProfile(name)
+    if not ns.db or not ns.db.profiles then return false end
+    name = tostring(name or "")
+    if not ns.db.profiles[name] then
+        ns.Print("Profile '" .. name .. "' does not exist.")
+        return false
+    end
+    local charKey = ns.GetCharacterKey()
+    ns.db.charProfiles[charKey] = name
+    fillDefaults(ns.db.profiles[name], defaults.profile)
+    ns.db.profile = ns.db.profiles[name]
+    ns.ApplyPreset(true)
+    local p = ns.db.profile
+    ns.hydrationRemaining = (p.hydrationIntervalMinutes or 60) * 60
+    if not p.enabled then
+        if ns.state == ns.RESTING then
+            ns.AbortRest("Profile disabled")
+        end
+        ns.resumeState = nil
+        ns.SetState(ns.PAUSED)
+    else
+        if ns.state == ns.PAUSED and not ns.resumeState then
+            ns.SetState(ns.RUNNING)
+        end
+        if ns.state == ns.RUNNING or ns.state == ns.PREPARE then
+            ns.timeRemaining = math.min(ns.timeRemaining, p.workDuration)
+            if ns.timeRemaining <= (p.warningDuration or 60) then
+                ns.SetState(ns.PREPARE)
+            else
+                ns.SetState(ns.RUNNING)
+            end
+        end
+    end
+    if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
+    if ns.ApplyMinimapSettings then ns.ApplyMinimapSettings() end
+    ns.Log("PROFILE_SWITCH", "Switched to profile: " .. name)
+    ns.Fire("ProfileChanged", name)
+    ns.Fire("SettingsChanged")
+    ns.Fire("TimersChanged")
+    ns.Fire("ConfigRefresh")
+    return true
+end
+
+function ns.CreateProfile(name, copyCurrent)
+    if not ns.db or not ns.db.profiles then return false end
+    name = (tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+    if name == "" then
+        ns.Print("Profile name cannot be empty.")
+        return false
+    end
+    if ns.db.profiles[name] then
+        ns.Print("Profile '" .. name .. "' already exists.")
+        return false
+    end
+    if copyCurrent and ns.db.profile then
+        ns.db.profiles[name] = deepCopy(ns.db.profile)
+    else
+        ns.db.profiles[name] = deepCopy(defaults.profile)
+    end
+    ns.SwitchProfile(name)
+    ns.Print("Created and activated profile: " .. name)
+    return true
+end
+
+function ns.DeleteProfile(name)
+    if not ns.db or not ns.db.profiles then return false end
+    if not name or name == "Default" then
+        ns.Print("The Default profile cannot be deleted.")
+        return false
+    end
+    if not ns.db.profiles[name] then
+        ns.Print("Profile '" .. tostring(name) .. "' does not exist.")
+        return false
+    end
+    ns.db.profiles[name] = nil
+    if ns.db.charProfiles then
+        for ck, pname in pairs(ns.db.charProfiles) do
+            if pname == name then
+                ns.db.charProfiles[ck] = "Default"
+            end
+        end
+    end
+    if ns.GetActiveProfileName() == "Default" then
+        ns.SwitchProfile("Default")
+    else
+        ns.Fire("ConfigRefresh")
+    end
+    ns.Print("Deleted profile: " .. name)
+    return true
+end
+
+function ns.ResetThemeColors()
+    if not ns.db or not ns.db.profile then return end
+    local p = ns.db.profile
+    p.colorRunning = deepCopy(defaults.profile.colorRunning)
+    p.colorPrepare = deepCopy(defaults.profile.colorPrepare)
+    p.colorReady = deepCopy(defaults.profile.colorReady)
+    p.widgetBgColor = deepCopy(defaults.profile.widgetBgColor)
+    p.widgetBgAlpha = defaults.profile.widgetBgAlpha
+    p.widgetBorderColor = deepCopy(defaults.profile.widgetBorderColor)
+    p.widgetBorderStyle = defaults.profile.widgetBorderStyle
+    ns.Fire("SettingsChanged")
+    ns.Fire("ConfigRefresh")
+end
+
+function ns.ResetProfileToDefaults()
+    if not ns.db or not ns.db.profile then return end
+    local p = ns.db.profile
+    for k in pairs(p) do
+        p[k] = nil
+    end
+    fillDefaults(p, defaults.profile)
+    ns.ApplyPreset(true)
+    ns.ResetTimer(true)
+    ns.hydrationRemaining = (p.hydrationIntervalMinutes or 60) * 60
+    if ns.ApplyWidgetSettings then ns.ApplyWidgetSettings() end
+    if ns.ApplyMinimapSettings then ns.ApplyMinimapSettings() end
+    ns.Log("RESET_DEFAULTS", "Profile '" .. ns.GetActiveProfileName() .. "' reset to factory defaults")
+    ns.Fire("SettingsChanged")
+    ns.Fire("TimersChanged")
+    ns.Fire("ConfigRefresh")
+    ns.Print("Profile '" .. ns.GetActiveProfileName() .. "' reset to factory defaults.")
 end
 
 function ns.ApplyPreset(silent)
@@ -413,6 +655,150 @@ function ns.Compliance(stats)
     local total = (stats.completed or 0) + (stats.snoozed or 0) + (stats.combatInterrupted or 0) + (stats.manualAborted or 0)
     if total <= 0 then return 100 end
     return math.floor(((stats.completed or 0) / total) * 100 + 0.5)
+end
+
+function ns.GetComplianceTarget()
+    local p = ns.db and ns.db.profile
+    return (p and tonumber(p.complianceTarget)) or 90
+end
+
+local function DateToDayNumber(dateStr)
+    if type(dateStr) ~= "string" then return nil end
+    local y, m, d = string.match(dateStr, "^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+    if not y then return nil end
+    local ok, ts = pcall(time, { year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 })
+    if not ok or not ts then return nil end
+    return math.floor(ts / 86400)
+end
+
+function ns.GetUnlockedAchievementCount()
+    local unlocked = 0
+    local ach = ns.db and ns.db.achievements or {}
+    for _, def in ipairs(ns.ACHIEVEMENTS) do
+        if ach[def.id] then
+            unlocked = unlocked + 1
+        end
+    end
+    return unlocked, #ns.ACHIEVEMENTS
+end
+
+function ns.EvaluateAchievements(silent)
+    if not ns.db then return end
+    local s = ns.db.stats or {}
+    local st = ns.db.streaks or {}
+    local p = ns.db.profile or {}
+    local ach = ns.db.achievements
+    local today = date("%Y-%m-%d")
+    local unlockedAny = false
+    for _, def in ipairs(ns.ACHIEVEMENTS) do
+        if not ach[def.id] and def.check and def.check(s, st, p) then
+            ach[def.id] = today
+            unlockedAny = true
+            if not silent then
+                ns.Log("ACHIEVEMENT", def.name .. " - " .. def.desc)
+                ns.Print("|cffffd100Milestone unlocked:|r " .. def.name .. " (" .. def.desc .. ")")
+            end
+        end
+    end
+    if unlockedAny then
+        ns.Fire("AchievementsChanged")
+    end
+end
+
+function ns.CheckStreakRollover()
+    if not ns.db or not ns.db.streaks then return end
+    local st = ns.db.streaks
+    local today = date("%Y-%m-%d")
+    local dLast = DateToDayNumber(st.lastBreakDate)
+    local dNow = DateToDayNumber(today)
+    if dLast and dNow then
+        if (dNow - dLast) > 1 then
+            st.dailyStreak = 0
+        end
+        if (dNow - dLast) > 13 then
+            st.weeklyStreak = 0
+        end
+    end
+    local curWeek = date("%Y-W%W")
+    if st.weekKey and st.weekKey ~= curWeek then
+        if (st.weeklyBreaks or 0) == 0 then
+            st.weeklyStreak = 0
+        end
+        st.weekKey = curWeek
+        st.weeklyBreaks = 0
+    end
+end
+
+function ns.RecordBreakStreak()
+    if not ns.db or not ns.db.streaks then return end
+    local st = ns.db.streaks
+    local today = date("%Y-%m-%d")
+    local curWeek = date("%Y-W%W")
+    local dLast = DateToDayNumber(st.lastBreakDate)
+    local dNow = DateToDayNumber(today)
+
+    if st.lastBreakDate ~= today then
+        if dLast and dNow and (dNow - dLast) == 1 then
+            st.dailyStreak = (st.dailyStreak or 0) + 1
+        else
+            st.dailyStreak = 1
+        end
+        st.lastBreakDate = today
+        if st.dailyStreak > (st.bestDailyStreak or 0) then
+            st.bestDailyStreak = st.dailyStreak
+        end
+    end
+
+    if st.weekKey ~= curWeek then
+        st.weekKey = curWeek
+        st.weeklyBreaks = 1
+        if dLast and dNow and (dNow - dLast) <= 13 then
+            st.weeklyStreak = (st.weeklyStreak or 0) + 1
+        else
+            st.weeklyStreak = 1
+        end
+        if st.weeklyStreak > (st.bestWeeklyStreak or 0) then
+            st.bestWeeklyStreak = st.weeklyStreak
+        end
+    else
+        st.weeklyBreaks = (st.weeklyBreaks or 0) + 1
+        if (st.weeklyStreak or 0) == 0 then
+            st.weeklyStreak = 1
+            if st.weeklyStreak > (st.bestWeeklyStreak or 0) then
+                st.bestWeeklyStreak = st.weeklyStreak
+            end
+        end
+    end
+
+    ns.EvaluateAchievements(false)
+    ns.Fire("StatsChanged")
+end
+
+ns.hydrationRemaining = 3600
+ns.hydrationDue = false
+
+function ns.DismissHydration()
+    ns.hydrationDue = false
+    local p = ns.db and ns.db.profile
+    ns.hydrationRemaining = ((p and p.hydrationIntervalMinutes) or 60) * 60
+    ns.Fire("HydrationDismissed")
+end
+
+function ns.SnoozeHydration(minutes)
+    ns.hydrationDue = false
+    ns.hydrationRemaining = (tonumber(minutes) or 10) * 60
+    ns.Log("HYDRATION_SNOOZED", "+" .. tostring(tonumber(minutes) or 10) .. "m")
+    ns.Fire("HydrationDismissed")
+end
+
+function ns.TestHydration()
+    ns.hydrationDue = true
+    local p = ns.db and ns.db.profile
+    if p then
+        ns.PlaySoundFile(p.soundWarning, true)
+    end
+    ns.Log("HYDRATION_DUE", "Hourly hydration and posture reminder")
+    ns.Fire("HydrationDue")
 end
 
 function ns.InCombat()
@@ -570,6 +956,7 @@ function ns.ConfirmSafe(force)
     ns.restTimer = p.restDuration
     ns.timeRemaining = 0
     ns.taxiPrompt = false
+    ns.craftPrompt = false
     if ns.AnnounceBreakStart then
         ns.AnnounceBreakStart()
     end
@@ -588,6 +975,7 @@ function ns.CompleteRest()
         ns.AnnounceBreakEnd()
     end
     ns.BumpStat("completed")
+    ns.RecordBreakStreak()
     ns.Log("BREAK_COMPLETED", string.format("%ds rest finished", p.restDuration))
     ns.timeRemaining = p.workDuration
     ns.restTimer = 0
@@ -712,6 +1100,22 @@ function ns.Tick(dt)
         end
     end
 
+    if p.hydrationEnabled and not ns.hydrationDue and ns.state ~= ns.PAUSED and ns.state ~= ns.RESTING then
+        ns.hydrationRemaining = (ns.hydrationRemaining or ((p.hydrationIntervalMinutes or 60) * 60)) - dt
+        if ns.hydrationRemaining <= 0 then
+            local safe = select(1, ns.IsContextSafe())
+            if safe then
+                ns.hydrationRemaining = (p.hydrationIntervalMinutes or 60) * 60
+                ns.hydrationDue = true
+                ns.PlaySoundFile(p.soundWarning)
+                ns.Log("HYDRATION_DUE", "Hourly hydration and posture reminder")
+                ns.Fire("HydrationDue")
+            else
+                ns.hydrationRemaining = 0
+            end
+        end
+    end
+
     ns.Fire("Tick", dt)
 end
 
@@ -791,17 +1195,55 @@ local function InitDB()
     if type(EagleEye20DB) ~= "table" then
         EagleEye20DB = {}
     end
-    if type(EagleEye20DB.profile) ~= "table" then EagleEye20DB.profile = {} end
+    if type(EagleEye20DB.profiles) ~= "table" then
+        EagleEye20DB.profiles = {}
+        -- Migrate legacy single profile into "Default"
+        if type(EagleEye20DB.profile) == "table" then
+            EagleEye20DB.profiles["Default"] = deepCopy(EagleEye20DB.profile)
+        else
+            EagleEye20DB.profiles["Default"] = deepCopy(defaults.profile)
+        end
+        -- Seed starter activity profiles on first migration
+        for pname, overrides in pairs(PROFILE_PRESET_TEMPLATES) do
+            if not EagleEye20DB.profiles[pname] then
+                local prof = deepCopy(defaults.profile)
+                for k, v in pairs(overrides) do
+                    prof[k] = deepCopy(v)
+                end
+                EagleEye20DB.profiles[pname] = prof
+            end
+        end
+    end
+    if type(EagleEye20DB.profiles["Default"]) ~= "table" then
+        EagleEye20DB.profiles["Default"] = deepCopy(defaults.profile)
+    end
+    if type(EagleEye20DB.charProfiles) ~= "table" then
+        EagleEye20DB.charProfiles = {}
+    end
+    local charKey = ns.GetCharacterKey()
+    local activeName = EagleEye20DB.charProfiles[charKey]
+    if not activeName or not EagleEye20DB.profiles[activeName] then
+        activeName = "Default"
+        EagleEye20DB.charProfiles[charKey] = activeName
+    end
+    EagleEye20DB.profile = EagleEye20DB.profiles[activeName]
+
     if type(EagleEye20DB.stats) ~= "table" then EagleEye20DB.stats = {} end
+    if type(EagleEye20DB.streaks) ~= "table" then EagleEye20DB.streaks = {} end
+    if type(EagleEye20DB.achievements) ~= "table" then EagleEye20DB.achievements = {} end
     if type(EagleEye20DB.logs) ~= "table" then EagleEye20DB.logs = {} end
     fillDefaults(EagleEye20DB.profile, defaults.profile)
     fillDefaults(EagleEye20DB.stats, defaults.stats)
+    fillDefaults(EagleEye20DB.streaks, defaults.streaks)
     while #EagleEye20DB.logs > 100 do
         table.remove(EagleEye20DB.logs, 1)
     end
 
     ns.db = EagleEye20DB
     ns.ApplyPreset(true)
+    ns.CheckStreakRollover()
+    ns.EvaluateAchievements(true)
+    ns.hydrationRemaining = (ns.db.profile.hydrationIntervalMinutes or 60) * 60
     dbReady = true
 
     ns.timeRemaining = ns.db.profile.workDuration
@@ -869,6 +1311,9 @@ local function PrintHelp()
     ns.Print("  /ee20 action  - smart action (Safe Now / Pause / Shift=Snooze / Ctrl=Reset)")
     ns.Print("  /ee20 snooze [seconds]")
     ns.Print("  /ee20 preset [20|30|45|60|custom]")
+    ns.Print("  /ee20 profile [name|list|new <name>|delete <name>]")
+    ns.Print("  /ee20 defaults  - reset active profile to factory defaults")
+    ns.Print("  /ee20 hydrate | exercise  - preview wellness prompts")
     ns.Print("  /ee20 log")
     ns.Print("  /ee20 lock  - lock or unlock the floating widget")
     ns.Print("  /ee20 style [panel|button|macro]  - switch widget/action bar mode")
@@ -882,6 +1327,7 @@ end
 
 function ns.DoSmartAction()
     if not ns.db then return false end
+    local p = ns.db.profile
     if IsControlKeyDown and IsControlKeyDown() then
         ns.ResetTimer()
         ns.Print("Timer reset to " .. ns.FormatTime(ns.timeRemaining) .. ".")
@@ -894,12 +1340,28 @@ function ns.DoSmartAction()
         end
         return false
     end
-    if ns.state == ns.READY_WAITING or ns.state == ns.PREPARE or ns.taxiPrompt then
-        return ns.ConfirmSafe(ns.taxiPrompt)
+    if not p.enabled then
+        ns.SetEnabled(true)
+        ns.Print("Timer enabled (" .. ns.FormatTime(ns.timeRemaining) .. " remaining).")
+        return true
+    end
+    if ns.state == ns.READY_WAITING or ns.state == ns.PREPARE or ns.taxiPrompt or ns.craftPrompt then
+        return ns.ConfirmSafe(ns.taxiPrompt or ns.craftPrompt)
     elseif ns.state == ns.PAUSED then
-        return ns.ResumeTimer()
+        if ns.ResumeTimer() then
+            ns.Print("Timer resumed (" .. ns.FormatTime(ns.timeRemaining) .. " remaining).")
+            return true
+        end
+        return false
+    elseif ns.state == ns.RESTING then
+        ns.Print("Eye break in progress (" .. tostring(math.max(0, math.ceil(ns.restTimer))) .. "s left).")
+        return false
     else
-        return ns.PauseTimer()
+        if ns.PauseTimer() then
+            ns.Print("Timer paused (" .. ns.FormatTime(ns.timeRemaining) .. " remaining).")
+            return true
+        end
+        return false
     end
 end
 
@@ -993,6 +1455,12 @@ local function SlashHandler(msg)
         ns.DoSmartAction()
     elseif cmd == "macro" then
         ns.CreateOrPickupMacro()
+    elseif cmd == "overlay" then
+        if ns.DebugMacroOverlay then
+            ns.DebugMacroOverlay()
+        else
+            ns.Print("UI_MacroOverlay.lua is not loaded yet — do a full WoW exit and relaunch (not just /reload) so WoW reads the updated .toc.")
+        end
     elseif cmd == "style" then
         if ns.db then
             local p = ns.db.profile
@@ -1003,7 +1471,7 @@ local function SlashHandler(msg)
             elseif arg == "macro" or arg == "bar" or arg == "none" then
                 p.widgetStyle = "MACRO_ONLY"
                 p.showWidget = false
-            elseif arg == "panel" or arg == "classic" or arg == "widget" then
+            elseif arg == "panel" or arg == "standard" or arg == "classic" or arg == "widget" then
                 p.widgetStyle = "PANEL"
                 p.showWidget = true
             else
@@ -1023,7 +1491,7 @@ local function SlashHandler(msg)
             ns.Fire("ConfigRefresh")
             local modeLabel = (p.widgetStyle == "ACTION_BUTTON" and "Action Bar Button")
                 or (p.widgetStyle == "MACRO_ONLY" and "Action Bar Macro Only")
-                or "Classic Panel"
+                or "Standard Panel"
             ns.Print("Display mode set to: " .. modeLabel .. ".")
         end
     elseif cmd == "snooze" then
@@ -1058,8 +1526,8 @@ local function SlashHandler(msg)
                 w:ClearAllPoints()
                 w:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
                 w:SetScale(1)
-                w:SetFrameStrata("HIGH")
-                w:SetFrameLevel(100)
+                w:SetFrameStrata("LOW")
+                w:SetFrameLevel(10)
                 w:Show()
                 w:Raise()
             end
@@ -1099,6 +1567,35 @@ local function SlashHandler(msg)
         ns.Print("Overlay cleared.")
     elseif cmd == "preset" then
         HandlePresetCommand(rest)
+    elseif cmd == "profile" then
+        local sub, arg = string.match(Trim(rest), "^(%S*)%s*(.-)$")
+        local subLower = (sub or ""):lower()
+        if subLower == "" or subLower == "list" then
+            ns.Print("Active profile: " .. ns.GetActiveProfileName())
+            ns.Print("Available: " .. table.concat(ns.GetProfileNames(), ", "))
+        elseif subLower == "new" or subLower == "create" then
+            ns.CreateProfile(arg, true)
+        elseif subLower == "delete" or subLower == "remove" then
+            ns.DeleteProfile(arg)
+        else
+            -- Match case-insensitively against existing profiles
+            local matched
+            for _, pname in ipairs(ns.GetProfileNames()) do
+                if pname:lower() == Trim(rest):lower() then
+                    matched = pname
+                    break
+                end
+            end
+            if ns.SwitchProfile(matched or Trim(rest)) then
+                ns.Print("Active profile: " .. ns.GetActiveProfileName())
+            end
+        end
+    elseif cmd == "defaults" then
+        ns.ResetProfileToDefaults()
+    elseif cmd == "hydrate" then
+        ns.TestHydration()
+    elseif cmd == "exercise" then
+        ns.Fire("ShowPostBreakExercise", true)
     elseif cmd == "help" then
         PrintHelp()
     else

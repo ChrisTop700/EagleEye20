@@ -77,3 +77,19 @@ Use this rapid sequence after making changes or deploying builds:
 | **6.2** | **Settings Configuration** | Type `/ee20`. Modify widget scale (e.g. `1.2x`), font size, preset (`30/30/20`), and toggle lock. | Changes apply in real time. Locked widget cannot be dragged; presets change the work/rest numbers immediately. |
 | **6.3** | **Event Log & Stats Viewer** | Click `LOG` button on widget or type `/ee20 log`. | Event log window opens. Displays sessions stats, lifetime stats, compliance percentage, and timestamped FIFO logs (`[HH:MM:SS] BREAK_COMPLETED`, etc.). Mousewheel scrolls smoothly. |
 | **6.4** | **Log Clear & Reload Persistence** | Click `"Clear log"` in log window, then `/reload`. | Log history is empty, stats persist, widget position remains locked where you saved it in `EagleEye20DB`. |
+
+---
+
+## Phase 7: v0.22.0–v0.23.0-beta Feature Validation
+
+| # | Test Case | Action / Steps | Expected Result |
+|---|---|---|---|
+| **7.1** | **Reload Timer Persistence** | Let timer count down to ~18:30, run `/reload`. | Timer resumes near 18:25 (minus reload gap) and logs `TIMER_RESTORED`. |
+| **7.2** | **Action Bar Button & Macro** | Run `/ee20 style button`, then `/ee20 macro` and drop on bar. | Compact 38x38 icon with radial cooldown sweep appears; macro triggers smart action (`/ee20 action`). `/ee20 style macro` hides floating widget. |
+| **7.3** | **Appearance & Themes** | Open `/ee20` &rarr; **Appearance & Themes**. Change Running/Prepare/Ready colors, bg opacity, and border style (`Thin`, `Thick`, `None`, `Accent`). | Floating widget updates live in both Standard Panel and Action Bar Button modes. **Reset Theme Colors** restores defaults. |
+| **7.4** | **Reset to Defaults** | Change several settings, click **Reset to Defaults** and confirm popup. | Active profile resets to factory defaults; lifetime stats, streaks, and logs remain intact. |
+| **7.5** | **Batch Crafting Prompt** | With `< 5:00` remaining, queue 2+ tradeskill crafts. | Widget header shows `CRAFTING - BREAK?` with `BREAK NOW` button (or `CRFT` badge in Action Bar Button mode). Clears ~2.5s after crafting finishes. |
+| **7.6** | **Post-Break Exercise & Hydration** | Open `/ee20` &rarr; **Wellness & Goals**. Run `/ee20 exercise` and `/ee20 hydrate` (or click preview buttons). | Draggable toasts appear at top-center; `Next tip`, `Done`, and `+10m` work; entering combat auto-hides toasts cleanly. |
+| **7.7** | **Streaks, Milestones & Log Export** | Complete a `/ee20 test` break, open `/ee20 log`, hover `Milestones`, click **Export**, toggle **Text / CSV / Markdown / JSON**. | Daily streak increments, `First Focus` unlocks, compliance reflects target color, and all 4 export formats populate cleanly. |
+| **7.8** | **Per-Character Profiles** | Open `/ee20` &rarr; **Profiles** (or `/ee20 profile Raiding`). Create a custom profile, switch, `/reload`, then delete it. | Character remembers its active profile across reload; switching preserves/clamps remaining time; `Default` cannot be deleted. |
+| **7.9** | **LibDataBroker Feed (Optional)** | Load with TitanPanel / ChocolateBar / ElvUI broker bar enabled. | `EagleEye20` data source appears with live colored timer, tooltip (profile/streak/compliance), and click actions. |
